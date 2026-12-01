@@ -4,7 +4,7 @@
 内置表万一写错（实测解不开）可用 --inner-key 临时救急，该值不落盘。
 """
 
-from .builtin_tables import channel_suffixes, version_psw
+from .builtin_tables import channel_suffixes, outer_halves, version_psw
 
 SOURCE_BUILTIN = 'builtin'
 SOURCE_FILE = 'keys.json'
@@ -15,6 +15,8 @@ class KeyTable:
         # 内置表是基线，外部 keys.json 的内容由 add_* 往上补
         self.channel_suffixes: dict[str, list[str]] = channel_suffixes()
         self.version_psw: dict[str, str] = version_psw()
+        # 外层密钥由两个 8 位半段拼成；这里存的是“已经验证有效的半段”（学来的，不是硬编码）
+        self.outer_halves: dict[str, list[str]] = outer_halves()
         self.outer_keys_by_acc: dict[str, list[str]] = {}  # 账号相关 -> 外层密钥
         self.outer_keys_by_id: dict[str, list[str]] = {}  # ID 相关 -> 外层密钥
         # 内置收录的版本：文件里的值覆盖不了它们
@@ -40,7 +42,7 @@ class KeyTable:
 
         Args:
             version: 8 位版本号。
-            psw: 内层密钥前缀。
+            psw: 内层密钥的 8 位 psw 半段（另 8 位是渠道后缀）。
             from_runtime: 这个值是不是本次运行里刚解出存档得到的。
                 只影响提示：内置已收录的版本会拒绝任何来源的覆盖，
                 但"拒绝的是刚挖到的钥匙"值得单独告诉用户（说明内置值可能错了）。
@@ -69,6 +71,16 @@ class KeyTable:
         if not self.version_psw.get(version):
             return ''
         return SOURCE_BUILTIN if version in self._builtin_versions else SOURCE_FILE
+
+    def add_outer_half(self, runtime: str, half: str) -> None:
+        """登记一个已验证有效的 8 位外层半段（哪个位置由调用方试出来，不在此限定）。"""
+        if not isinstance(runtime, str) or not runtime.strip():
+            return
+        if not isinstance(half, str) or len(half.strip()) != 8:
+            return
+        bucket = self.outer_halves.setdefault(runtime.strip(), [])
+        if half.strip() not in bucket:
+            bucket.append(half.strip())
 
     def add_outer_key_by_acc(self, acc: str, outer_key: str) -> None:
         """按账号记一把外层密钥。空值忽略，同一账号下重复的不再追加。"""

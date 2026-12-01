@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import logging
-import re
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,12 +13,9 @@ from guanxing.shared.progress import ProgressSink
 
 from ..packs import DeviceStack, StorageStack
 from ..ports.device import DeviceInfo, RemoteFile
+from ..ports.fs import SaveCacheFiles
 
 logger = logging.getLogger(__name__)
-
-# 临时存档的文件名：``<yyyymmdd-hhmmss>-<包名>.db``（见 pull_save）。
-# 清理时只认这个形状，避免把 cache_dir 里别的东西删掉。
-_CACHE_NAME_RE = re.compile(r'^\d{8}-\d{6}-.+\.db$')
 
 # 临时存档至少留这么久再清：失败提示会让用户马上去看它，不能刚生成就删掉
 CACHE_KEEP_SEC = 60*60*24
@@ -112,37 +107,12 @@ def package_of(path: str) -> str:
     return parts[idx - 1] if idx else ''
 
 
-def purge_cache(cache_dir: Path, *, progress: ProgressSink,
+def purge_cache(fs: SaveCacheFiles, cache_dir: Path, *, progress: ProgressSink,
                 min_age_sec: int = CACHE_KEEP_SEC) -> int:
-    """清掉 _cache 里放久了的临时 dat.db，返回删掉的个数。
-
-    Args:
-        cache_dir: 临时目录，一般是 <out>/_cache。
-        progress: 进度上报。
-        min_age_sec: 只清超过这么久没动过的文件，默认一天。
-    Returns:
-        删掉的文件数。只清本工具命名的文件，且刚生成的要留着给用户排查。
-    """
-    root = Path(cache_dir)
-    removed = 0
-    now = time.time()
-    try:
-        if not root.is_dir():
-            return 0
-        for item in root.glob('*.db'):
-            if not _CACHE_NAME_RE.match(item.name):
-                continue
-            try:
-                if now - item.stat().st_mtime < min_age_sec:
-                    continue
-                item.unlink()
-                removed += 1
-            except OSError:
-                continue
-    except OSError:
-        return removed
+    """清理超过保留期限的设备存档副本。"""
+    removed = fs.purge_expired_saves(cache_dir, min_age_sec)
     if removed and progress is not None:
-        progress.debug(f'已清理 {removed} 份早先留下的临时存档（{root}）')
+        progress.debug(f'已清理 {removed} 份早先留下的临时存档（{cache_dir}）')
     return removed
 
 
@@ -167,14 +137,14 @@ def pull_save(
     Returns:
         本地路径。用完调 discard 删掉，拉之前会先清一次早先的残留。
     """
-    purge_cache(storage.cache_dir, progress=progress)
+    purge_cache(storage.fs, storage.cache_dir, progress=progress)
     package = package_of(remote.path) or package or DEFAULT_PACKAGE
     dest = Path(storage.cache_dir) / (
         f'{storage.clock():%Y%m%d-%H%M%S}-{package}.db'
     )
     gateway = device.open_device(serial=serial)
     local = gateway.pull(remote.path, dest)
-    progress.step('已拉取', f'{local}（{local.stat().st_size:,} B）')
+    progress.step('已拉取', f'{local}（{storage.fs.file_size(local):,} B）')
     return local
 
 
@@ -190,20 +160,10 @@ def hint_leftover(local: Path | None, *, progress: ProgressSink) -> None:
     progress.hint(f'从模拟器拉的存档留在 {local}，排查完可以删掉')
 
 
-def discard(local: Path, *, progress: ProgressSink) -> None:
+def discard(fs: SaveCacheFiles, local: Path, *, progress: ProgressSink) -> None:
     """删掉临时拉下来的 dat.db（导入成功后调）。失败时不删"""
-    path = Path(local)
-    try:
-        path.unlink(missing_ok=True)
-    except OSError:
-        return
-    try:
-        if path.parent.is_dir() and not any(path.parent.iterdir()):
-            path.parent.rmdir()
-    except OSError:
-        pass
-    if progress is not None:
-        progress.debug(f'已清理临时文件 {path.name}')
+    if fs.discard_cached_save(local) and progress is not None:
+        progress.debug(f'已清理临时文件 {local.name}')
 
 
 # ─────────────── 选设备 / 选存档 / 拉取（两个入口共用一套） ───────────────

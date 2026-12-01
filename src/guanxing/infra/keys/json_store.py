@@ -16,6 +16,12 @@ from guanxing.domain.keys.table import KeyTable
 from guanxing.shared.errors import KeysFileTooNew
 from guanxing.shared.utils import check_path, write_json
 
+from .documents import (
+    apply_local_keys,
+    apply_shared_keys,
+    local_keys_document,
+    shared_keys_document,
+)
 from .migrate import (
     CURRENT_SCHEMA,
     LOCAL_SCHEMA,
@@ -142,21 +148,9 @@ class KeyStoreImpl(KeyStore):
             self.problems.append(str(exc.message))
             return
 
-        self._apply(migration.data)
+        apply_shared_keys(self.key_table, migration.data)
         if state is _State.OK and migration.changed:
             self._upgrade(migration)
-
-    def _apply(self, data: dict) -> None:
-        """把迁移后的两张表灌进 KeyTable，脏值由 add_* 自己挡。
-
-        Args:
-            data: 迁移后的文档。
-        """
-        for channel, suffixes in (data.get('channel_suffix_table') or {}).items():
-            for suffix in suffixes:
-                self.key_table.add_channel_suffix(channel, suffix)
-        for version, psw in (data.get('version_psw_table') or {}).items():
-            self.key_table.add_version_psw(version, psw)
 
     def _upgrade(self, migration: Migration) -> None:
         backup = self._backup(self.keys_path, migration.from_version)
@@ -207,20 +201,11 @@ class KeyStoreImpl(KeyStore):
             self.problems.append(exc.message)
             return
 
-        self._apply_local(migration.data)
+        apply_local_keys(self.key_table, migration.data)
         self.local_env = dict(migration.env)
         # 没有文件时不要走升级：那会为了"备份一个不存在的文件"而把落盘关掉
         if state is _State.OK and migration.changed:
             self._upgrade_local(migration)
-
-    def _apply_local(self, data: dict) -> None:
-        """把迁移后的两张外层密钥表灌进 KeyTable（脏值已由 migrate_local 挡掉）。"""
-        for account, keys in (data.get('outer_keys_by_acc') or {}).items():
-            for key in keys:
-                self.key_table.add_outer_key_by_acc(account, key)
-        for save_id, keys in (data.get('outer_keys_by_id') or {}).items():
-            for key in keys:
-                self.key_table.add_outer_key_by_id(save_id, key)
 
     def _upgrade_local(self, migration: LocalMigration) -> None:
         backup = self._backup(self.keys_local_path, migration.from_version)
@@ -242,41 +227,13 @@ class KeyStoreImpl(KeyStore):
     def _save_keys(self) -> None:
         if not self.persist:
             return
-        _doc = [
-            "内层密钥表（可以任人分享、任意提交，与账号无关）",
-            "内层密钥 inner_key = psw(8) + suffix(8)",
-            "channel_suffix_table:  渠道 -> 内层密钥后缀suffix",
-            "version_psw_table:     版本号 -> 内层密钥前缀psw",
-            "版本更新时, psw(8) 会变更, suffix(8) 基本不会变更",
-            "schema_version: 文件格式版本；工具升级时会自动迁移，并把旧文件另存为 .bak",
-        ]
-        keys_data = {
-            "_说明": _doc,
-            "schema_version": CURRENT_SCHEMA,
-            "channel_suffix_table": self.key_table.channel_suffixes,
-            "version_psw_table": self.key_table.version_psw,
-        }
-        write_json(self.keys_path, keys_data)
+        write_json(self.keys_path, shared_keys_document(self.key_table))
         self._wrote = True
 
     def _save_keys_local(self) -> None:
         if not self.persist_local:
             return
-        _doc = [
-            "外层密钥表（本机相关，仅当前机器有效，已在 .gitignore 里）",
-            "outer_keys_by_acc:     账号信息 -> 16 位外层密钥",
-            "outer_keys_by_id:      save 表里的 id（md5）-> 16 位外层密钥",
-            "adb / serial / pkg:    上次用的 adb 环境；留空就自动发现",
-            "schema_version: 文件格式版本；工具升级时会自动迁移，并把旧文件另存为 .bak",
-        ]
-        keys_local_data: dict = {
-            "_说明": _doc,
-            "schema_version": LOCAL_SCHEMA,
-            "outer_keys_by_acc": self.key_table.outer_keys_by_acc,
-            "outer_keys_by_id": self.key_table.outer_keys_by_id,
-        }
-        keys_local_data.update(self.local_env)
-        write_json(self.keys_local_path, keys_local_data)
+        write_json(self.keys_local_path, local_keys_document(self.key_table, self.local_env))
 
     # ───────────────── 候选查询 ─────────────────
     def outer_candidates(self, account: str | None, save_id: str | None,
@@ -374,6 +331,20 @@ class KeyStoreImpl(KeyStore):
         return self._flush(
             self._save_keys_local,
             'keys.local.json 写入失败，外层密钥仅保留在内存',
+            enabled=self.persist_local,
+        )
+
+    def remember_outer_half(self, runtime: str, half: str) -> bool:
+        """记下已验证有效的 8 位外层半段（同设备后续账号直接走加速路径）。"""
+        if not runtime or not half or len(half.strip()) != 8:
+            return False
+        before = list(self.key_table.outer_halves.get(runtime, []))
+        self.key_table.add_outer_half(runtime, half.strip())
+        if self.key_table.outer_halves.get(runtime, []) == before:
+            return False
+        return self._flush(
+            self._save_keys_local,
+            'keys.local.json 写入失败，外层密钥半段仅保留在内存',
             enabled=self.persist_local,
         )
 

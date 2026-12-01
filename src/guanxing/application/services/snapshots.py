@@ -53,12 +53,6 @@ class Snapshot:
     def dat_json(self) -> Path:
         return self.directory / JSON_NAME
 
-    def label(self) -> str:
-        """列表里显示的一行，不带序号，序号由 prompts.choose 统一加。
-        """
-        return (f'{self.group:<24} {self.stamp}  '
-                f'v{self.version}  {self.nick}  字段 {self.field_count}')
-
 
 def list_snapshots(fs: FileSystem, out_dir: Path, *, limit: int = 20) -> list[Snapshot]:
     """按时间倒序列出已导入的快照。

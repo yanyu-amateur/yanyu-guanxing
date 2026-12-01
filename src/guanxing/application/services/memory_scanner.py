@@ -42,7 +42,7 @@ class MemoryScanner:
         self.region_max_mb = region_max_mb
         self.chunk_mb = chunk_mb
         self.limit_mb = limit_mb
-        # pid -> 一次扫描的全部候选；同一进程只扫一次
+        # 同一进程可复用已采集的候选。
         self._scanned: dict[str, MemoryCandidates] = {}
 
     def scan(self, pid: str, runtime: str = 'android') -> MemoryCandidates:
@@ -83,25 +83,36 @@ class MemoryScanner:
         strings: set[bytes] = set()
         anchored: set[bytes] = set()
         psw_anchored: set[bytes] = set()
+        tokens: set[str] = set()
         planned = 0
         skipped = 0
+        token_reader = getattr(memory, 'read_tokens', None)
         task = self.progress.task(total, '扫描内存', unit='B')
         try:
             for region in regions:
                 expected = min(region.size, cap)
-                data = self._read(memory, pid, region)
+                got: list[str] = []
+                if token_reader is not None:
+                    got = list(token_reader(
+                        pid, region, max_mb=self.region_max_mb,
+                    ))
+                tokens.update(got)
+                data = b'' if got else self._read(memory, pid, region)
                 if data:
                     strings |= cand_mod.harvest_strings(data)
                     if suffixes:
                         anchored |= cand_mod.suffixed_candidates(data, suffixes)
                     if psows:
                         psw_anchored |= cand_mod.psw_anchored_candidates(data, psows)
-                if len(data) < expected:
+                    if token_reader is None:
+                        tokens |= cand_mod.tokens_in_blob(data)
+                # 只统计实际请求读取但未读满的字节。
+                if not got and len(data) < expected:
                     skipped += expected - len(data)
                 planned += expected
                 task.update(
                     expected,
-                    f'候选 {len(strings) + len(anchored) + len(psw_anchored):,}',
+                    f'token {len(tokens):,}',
                 )
                 if self.limit_mb and planned >= self.limit_mb * MB:
                     self.progress.step('扫描', f'达到上限 {self.limit_mb} MB，提前停止')
@@ -117,11 +128,13 @@ class MemoryScanner:
 
         self.progress.step(
             '候选',
-            f'可打印串 {len(strings):,} 条 / 后缀锚定 {len(anchored):,} 条'
+            f'8 字符 token {len(tokens):,} 条 / 可打印串 {len(strings):,} 条'
+            f' / 后缀锚定 {len(anchored):,} 条'
             f' / psw 锚定 {len(psw_anchored):,} 条',
         )
         found = MemoryCandidates(
-            frozenset(strings), frozenset(anchored), frozenset(psw_anchored), psows,
+            frozenset(strings), frozenset(anchored), frozenset(psw_anchored),
+            psows, frozenset(tokens),
         ).merge(cached)
         self._scanned[pid] = found
         return found

@@ -141,19 +141,12 @@ def _request() -> ImportRequest:
 
 def _run(call, *, ask_scan=None, ask_manual_key=None):
     """用给定的"调用替身"跑一遍重试策略（策略本身在 application 层）。"""
-    from guanxing.application.usecases import run_import as mod
+    from types import SimpleNamespace
 
-    def fake_usecase(req, crypto, storage, progress):
-        return call(req)
+    from guanxing.application.features.imports.retry import decode_with_retry
 
-    orig = mod.import_local
-    mod.import_local = fake_usecase          # type: ignore[assignment]
-    try:
-        return mod.run_import(_request(), None, None, RecordingProgress(),
-                              command='local', ask_scan=ask_scan,
-                              ask_manual_key=ask_manual_key)
-    finally:
-        mod.import_local = orig              # type: ignore[assignment]
+    choices = SimpleNamespace(confirm_scan=ask_scan, ask_manual_key=ask_manual_key)
+    return decode_with_retry(_request(), choices, call=call, progress=RecordingProgress())
 
 
 def test_wizard_confirms_then_retries_with_force(monkeypatch, tmp_path) -> None:

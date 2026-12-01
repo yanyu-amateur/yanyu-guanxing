@@ -1,7 +1,6 @@
 """进度与用户可见输出端口。
 
 用例只依赖 ``ProgressSink``，具体实现（日志 / tqdm）在 ``infra/reporting``。
-这样 application 里不会有 print，也不需要 argparse。
 """
 from __future__ import annotations
 

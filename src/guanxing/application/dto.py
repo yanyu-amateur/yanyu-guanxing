@@ -18,31 +18,56 @@ class StepRecord:
 
 
 @dataclass(frozen=True)
-class CaptureProbe:
-    """一份 HAR 的能力探测结果。
-
-    探测阶段就把能算的都算好（realKey、旧版存档本体、psw、版本），
-    导入阶段只消费这份结果，同一份 HAR 不再解析第二遍。
-    注意：探测阶段不改任何状态（不写 keys.json），落表留给导入用例。
-    """
+class ParsedCapture:
+    """解析器交给导入用例的数据。正文为空时由外部数据库提供存档。"""
 
     account: str = ''
     server: str = ''
     version: str = ''
-    has_save: bool = False          # 旧版：upload 请求体里直接带着存档
-    content: str = ''               # 旧版存档本体（探测时已解出）
-    content_source: str = ''        # 它来自哪条 upload
+    content: str = ''               # 已提取的存档正文
+    content_source: str = ''        # 解析器给出的来源描述
     psw: str = ''                   # download.extra 解出的 psw
-    has_download: bool = False      # HAR 里有能用的 download 响应（不论 psw 解没解出）
-    real_key: str = ''              # 由 acc + k 头推出来的会话密钥
+    steps: tuple[StepRecord, ...] = ()  # 解析器提供的诊断，可写入报告
+
+    @property
+    def has_save(self) -> bool:
+        """解析器是否提供了可直接解码的存档正文。"""
+        return bool(self.content)
+
+
+# 兼容已按 README 编写的外部 HAR 解析器。
+CaptureProbe = ParsedCapture
+
+
+@dataclass(frozen=True)
+class ImportOptions:
+    """两条路线共用的解码与导出选项。"""
+
+    runtime: str
+    mem_mode: MemMode
+    outer_key: str | None
+    inner_key: str | None
+    account: str | None
+    server: str | None
+    out_dir: Path | None
+    name: str | None
+    dry_run: bool
+
+
+@dataclass(frozen=True)
+class CaptureInput:
+    """HAR 路线选定的输入。缺少正文时由数据库提供存档。"""
+
+    source: Path
+    capture: ParsedCapture
+    database: Path | None
 
 
 @dataclass(frozen=True)
 class ImportRequest:
     """一次「把某个输入变成存档」的请求。
 
-    ``database`` 只在新型 HAR（body 用会话密钥加密）时才必须；
-    旧版 HAR 的存档本体就在 upload 请求体里，可以不给。
+    HAR 解析结果有正文时直接导入。缺少正文时，读取指定或从设备取得的数据库。
     """
 
     source: Path | None = None
@@ -56,8 +81,19 @@ class ImportRequest:
     out_dir: Path | None = None
     name: str | None = None
     dry_run: bool = False
-    # 调用方若已经探测过这份 HAR，把结果带进来，导入阶段就不再重解 upload 体
-    probe: CaptureProbe | None = None
+    allow_device: bool = False
+    prefer_device: bool = False
+    # 入口已解析 HAR 时，导入用例直接复用结果。
+    probe: ParsedCapture | None = None
+
+    def options(self) -> ImportOptions:
+        """只把解码、导出需要的参数传给下游。"""
+        return ImportOptions(
+            runtime=self.runtime, mem_mode=self.mem_mode,
+            outer_key=self.outer_key, inner_key=self.inner_key,
+            account=self.account, server=self.server, out_dir=self.out_dir,
+            name=self.name, dry_run=self.dry_run,
+        )
 
 
 @dataclass
@@ -83,9 +119,7 @@ class ImportOutcome:
     outputs: dict[str, Path] = field(default_factory=dict)
     # 明文存档 JSON —— 只给同进程内的后续步骤用，不进 meta.json
     data: dict[str, Any] | None = None
-    # 回写 dat.db 用的 content。注意：目前没有任何代码给它赋值，
-    content: str = ''
-    # HAR 新协议降级路径里拿到的 psw（已脱敏前的原值，仅内存）
+    # 抓包提供的 psw 只在内存中使用，导出时脱敏。
     psw: str = ''
 
     def add_step(self, label: str, value: str, *, ok: bool = True) -> None:

@@ -1,11 +1,23 @@
 """从明文存档生成 player 字段的文本（列表页展示用）。"""
 
 import json
+from typing import Any
 
 from .models import SaveModel
 
 FIELD_ORDER = ['energy', 'menpai', 'sex', 'money', 'lev', 'prestige', 'doubt',
                'saveCode', 'nick', 'job', 'version', 'avatar', 'yue']
+
+
+def character_name_from_save(data: dict[str, Any] | None) -> str:
+    """从存档明文里取角色名。"""
+    if not isinstance(data, dict):
+        return ''
+    main_role = data.get('MainRole')
+    if not isinstance(main_role, dict):
+        return ''
+    name = main_role.get('Name')
+    return name.strip() if isinstance(name, str) and name.strip() else ''
 
 
 def build_text(data: dict | None, version: str) -> str:

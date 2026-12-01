@@ -23,7 +23,7 @@ class KeyStore(Protocol):
 
         Args:
             version: 8 位版本号。
-            psw: 内层密钥前缀。
+            psw: 内层密钥的 8 位 psw 半段（另 8 位是渠道后缀）。
         Returns:
             True 表示是新值（调用方应提示用户），False 表示已有相同值。
         """
@@ -44,6 +44,17 @@ class KeyStore(Protocol):
 
     def remember_outer(self, account: str | None, key: str,
                        save_id: str | None = None) -> bool: ...
+
+    def remember_outer_half(self, runtime: str, half: str) -> bool:
+        """记下一个已验证有效的 8 位外层半段（只当加速用，不假设它固定在哪一半）。
+
+        Args:
+            runtime: 平台。
+            half: 8 位半段。
+        Returns:
+            True 表示是新的半段。
+        """
+        ...
 
     def remember_env(self, *, adb: str | None = None, serial: str | None = None,
                      pkg: str | None = None) -> None:

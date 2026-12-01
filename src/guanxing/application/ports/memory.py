@@ -59,5 +59,14 @@ class ProcessMemory(Protocol):
         """把一段区域读回本地（内部自己做分块，调用方不用管）。"""
         ...
 
+    def read_tokens(self, pid: str, region: Region, *,
+                    max_mb: int = 64) -> Sequence[str]:
+        """在设备端抽出一段区域里长度为 8 的可打印 token，只回传 token。
+
+        为了避免把几 GB 内存搬到 PC，实现应在设备侧完成过滤（``strings``）。
+        拿不到就返回空序列，调用方退回到 ``read_region`` + 本地抽取。
+        """
+        ...
+
 
 __all__ = ['PAGE', 'ProcessMemory', 'Region']

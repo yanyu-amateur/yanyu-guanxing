@@ -13,7 +13,8 @@ from guanxing.domain.crypto.xxtea import XXTEACrypto
 from guanxing.domain.keys.table import KeyTable
 from guanxing.domain.protocol.keys import ProtocolKeyDeriver
 from guanxing.domain.save.envelope import SaveEnvelope
-from guanxing.infra.capture.har_reader import HarReaderImpl
+from guanxing.infra.capture.har_reader import read_har
+from guanxing.application.features.har.legacy_entries import LegacyEntries
 from guanxing.shared.errors import HarError
 from tests.support import RecordingProgress
 
@@ -74,9 +75,13 @@ def _extra(plain: str) -> str:
     return Codec.b64e(XXTEACrypto().encrypt_raw(plain.encode(), REAL_KEY))
 
 
+def legacy_entries(path: Path) -> LegacyEntries:
+    return LegacyEntries(read_har(path).log.entries)
+
+
 def test_downloads_matches_any_number_suffix(tmp_path: Path) -> None:
     """`download` / `download3` / `download12` 都要认（以前元组硬列会漏）。"""
-    har = HarReaderImpl(_har(tmp_path, [
+    har = legacy_entries(_har(tmp_path, [
         _entry('upload3'), _entry('download'), _entry('download3'), _entry('download12'),
     ]))
     cmds = [har.command_of(e) for e in har.downloads()]
@@ -84,13 +89,13 @@ def test_downloads_matches_any_number_suffix(tmp_path: Path) -> None:
 
 
 def test_downloads_ignores_upload(tmp_path: Path) -> None:
-    har = HarReaderImpl(_har(tmp_path, [_entry('upload3'), _entry('upload2')]))
+    har = legacy_entries(_har(tmp_path, [_entry('upload3'), _entry('upload2')]))
     assert har.downloads() == []
     assert har.download_payload() is None
 
 
 def test_download_payload_prefers_extra(tmp_path: Path) -> None:
-    har = HarReaderImpl(_har(tmp_path, [
+    har = legacy_entries(_har(tmp_path, [
         _entry('download3', resp_text=json.dumps({'data': 'x' * 5000})),
         _entry('download3', resp_text=json.dumps({'extra': 'E', 'data': 'y'})),
     ]))
@@ -100,14 +105,14 @@ def test_download_payload_prefers_extra(tmp_path: Path) -> None:
 
 def test_probe_headers_without_upload(tmp_path: Path) -> None:
     """HAR 里一条 upload 都没有，也能从任意 api 条目取到账号/区服/版本。"""
-    har = HarReaderImpl(_har(tmp_path, [_entry('download3')]))
+    har = legacy_entries(_har(tmp_path, [_entry('download3')]))
     assert har.account() == 'TESTACC'
     assert har.server() == '1'
     assert har.client_version() == '70001'
 
 
 def test_psw_from_download_roundtrip(tmp_path: Path) -> None:
-    har = HarReaderImpl(_har(tmp_path, [
+    har = legacy_entries(_har(tmp_path, [
         _entry('download3', resp_text=json.dumps({'extra': _extra(PSW), 'data': 'z'}))
     ]))
     decoder = SaveDecoder(XXTEACrypto(), SaveEnvelope(XXTEACrypto(), KeyTable()),
@@ -130,7 +135,7 @@ def test_extract_psw_tolerates_separators(raw: str, expected: str) -> None:
 def test_empty_entries_says_so(tmp_path: Path) -> None:
     """空 entries 不能被吞成「无效的 HAR 文件」——那个提示根本没法排查。"""
     with pytest.raises(HarError) as err:
-        HarReaderImpl(_har(tmp_path, []))
+        read_har(_har(tmp_path, []))
     assert '没有任何请求' in str(err.value)
 
 
@@ -139,7 +144,7 @@ def test_malformed_har_says_invalid(tmp_path: Path) -> None:
     path = tmp_path / 'bad.har'
     path.write_text('{"log": {}}', encoding='utf-8')
     with pytest.raises(HarError) as err:
-        HarReaderImpl(path)
+        read_har(path)
     assert 'HAR 结构不完整' in str(err.value)
     assert err.value.hints, '必须带 hint 说明缺什么'
     assert 'creator' in err.value.hints[0] or 'entries' in err.value.hints[0]
@@ -150,5 +155,5 @@ def test_base64_encoded_response_is_decoded(tmp_path: Path) -> None:
     raw = json.dumps({'extra': 'abc', 'data': 'zzz'}).encode('utf-8')
     entry = _entry('download3', resp_text=base64.b64encode(raw).decode('ascii'))
     entry['response']['content']['encoding'] = 'base64'
-    reader = HarReaderImpl(_har(tmp_path, [entry]))
+    reader = legacy_entries(_har(tmp_path, [entry]))
     assert reader.download_payload() == {'extra': 'abc', 'data': 'zzz'}

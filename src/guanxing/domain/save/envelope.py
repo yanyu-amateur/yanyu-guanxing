@@ -52,6 +52,25 @@ class SaveEnvelope:
         """渠道后缀尝试顺序（当前平台优先）。"""
         return suffix_order(self._table, runtime)
 
+    def outer_halves(self, runtime: str) -> list[str]:
+        """已知有效的 8 位外层半段（只用于加速，不代表固定位置或固定值）。
+
+        Args:
+            runtime: 当前平台。
+        Returns:
+            去重后的半段列表，当前平台优先。
+        """
+        exact = list(self._table.outer_halves.get(runtime, ()))
+        others = [h for rt, items in self._table.outer_halves.items()
+                  if rt != runtime for h in items]
+        seen: set[str] = set()
+        out: list[str] = []
+        for half in (*exact, *others):
+            if half and half not in seen:
+                seen.add(half)
+                out.append(half)
+        return out
+
     def candidates_from(self, psw: str, runtime: str) -> list[str]:
         """用一把 psw 拼出内层候选（还没落表的值也能试）。"""
         return candidates_from_psw(self._table, runtime, psw)

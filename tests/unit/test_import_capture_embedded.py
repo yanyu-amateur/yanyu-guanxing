@@ -3,20 +3,28 @@ from __future__ import annotations
 
 import base64
 import json
+import sqlite3
 import uuid
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from guanxing.application.dto import ImportRequest
+from guanxing.application.features.har.legacy import parse_legacy
+from guanxing.application.features.imports.capture import ImportCapture, decode_capture
+from guanxing.application.features.imports.choices import DefaultChoices
+from guanxing.application.features.imports.save_output import export_snapshot
 from guanxing.application.packs import CryptoStack, StorageStack
-from guanxing.application.usecases.import_capture import import_capture
-from guanxing.application.usecases.probe_capture import probe_capture
 from guanxing.bootstrap import build_settings
 from guanxing.domain.crypto.xxtea import XXTEACrypto
 from guanxing.domain.errors import OuterKeyUnavailable
 from guanxing.domain.protocol.keys import ProtocolKeyDeriver
+from guanxing.domain.save.identity import save_id_for_account
+from guanxing.interface.cli.app import main
+from guanxing.interface.cli.interactive.wizard import InteractivePrompter
+from guanxing.shared.errors import CancelledError
 from tests.support import RecordingProgress, stacks_for
 
 # 全部合成值：账号是 32 位占位串，k 头由 seed 现算，与任何真实账号无关
@@ -68,7 +76,7 @@ def _entry(command: str, *, body: str = '', k_header: str = K_HEADER,
         'time': 1.0,
         'request': {
             'method': 'POST',
-            'url': 'http://andr.wlfy.blue8.cn/api_command',
+            'url': 'https://example.invalid/api_command',
             'httpVersion': 'HTTP/1.1',
             'cookies': [],
             'headers': headers,
@@ -115,6 +123,23 @@ def _upload_body(crypto: CryptoStack, *, garbage: bool = False) -> str:
 
 def _req(har: Path, tmp_path: Path, **kw) -> ImportRequest:
     return ImportRequest(source=har, runtime='android', out_dir=tmp_path / 'out', **kw)
+
+
+def probe_capture(path, crypto, storage, progress):
+    return parse_legacy(storage.open_capture(path), crypto, progress)
+
+
+def import_capture(req, crypto, storage, progress, *, allow_account_mismatch=False):
+    decode = partial(decode_capture, crypto=crypto, progress=progress,
+                     read_row=lambda path: storage.open_savedb(path).read_save(),
+                     export=partial(export_snapshot, layout=storage.layout, clock=storage.clock))
+
+    def no_device(_choices):
+        pytest.fail('离线抓包导入不应访问设备')
+
+    analyze = partial(probe_capture, crypto=crypto, storage=storage, progress=progress)
+    choices = DefaultChoices(progress, allow_account_mismatch=allow_account_mismatch)
+    return ImportCapture(analyze, decode, no_device, progress)(req, choices)
 
 
 def _steps(out) -> dict[str, str]:
@@ -199,8 +224,6 @@ def test_dat_db_row_id_wins_over_har_account_id(
     crypto, storage, tmp_path: Path
 ) -> None:
     """给了 --db 时外层密钥按 dat.db 那一行的 id 缓存，用错 id 会让缓存永远不命中。"""
-    import sqlite3
-
     from guanxing.infra.savedb.sqlite_repo import DBProcessorImpl
 
     # 造一个 dat.db：id 故意不是 md5(账号)，content 用能解开的真实格式
@@ -227,7 +250,9 @@ def test_dat_db_row_id_wins_over_har_account_id(
 
     out = import_capture(
         _req(har, tmp_path, database=db, outer_key=OUTER_KEY),
-        crypto, storage, RecordingProgress())
+        crypto, storage, RecordingProgress(), allow_account_mismatch=True)
+    assert not out.account
+    assert out.warnings
     assert out.save_id == 'REAL_ROW_ID'
     assert DBProcessorImpl(db).read_save()['id'] == 'REAL_ROW_ID'
 
@@ -242,8 +267,10 @@ def test_probe_old_har_says_no_db_needed(crypto, storage, tmp_path: Path) -> Non
     assert probe.server == '1'
 
 
-def test_probe_new_har_needs_db(crypto, storage, tmp_path: Path) -> None:
-    har = _har(tmp_path, [_entry('upload3', body=_upload_body(crypto, garbage=True))])
+def test_probe_accepts_download_without_embedded_save(crypto, storage, tmp_path: Path) -> None:
+    download = _entry('download')
+    download['response']['content']['text'] = json.dumps({'data': 'test'})
+    har = _har(tmp_path, [download])
     probe = probe_capture(har, crypto, storage, RecordingProgress())
     assert not probe.has_save
 
@@ -342,3 +369,53 @@ def test_wrong_ver_header_never_reaches_keys_json(
     assert on_disk.get(new_version) == psw, '真实版本没有登记'
     # 内置版本的正确值不许被这把 psw 覆盖
     assert on_disk.get('00073440') == 'pon1dxg7'
+
+@pytest.mark.parametrize('same_account,has_row_id', [
+    (True, True), (False, True), (True, False), (False, False),
+])
+def test_cli_har_with_database_uses_database_identity(
+        tmp_path, monkeypatch, crypto, same_account, has_row_id):
+    database_account = ACC if same_account else 'test-database-account'
+    save_id = save_id_for_account(database_account)
+    plain = {'MainRole': {'Name': '测试角色'}, 'BaseSID': 1, 'EncryptID': database_account}
+    content = crypto.decoder.envelope.build_old(plain, VERSION, INNER_KEY, 1)
+    db = tmp_path / 'server2' / 'dat.db'
+    db.parent.mkdir()
+    connection = sqlite3.connect(db)
+    try:
+        with connection:
+            connection.execute('CREATE TABLE save (id TEXT, content TEXT, player TEXT)')
+            connection.execute('INSERT INTO save VALUES (?, ?, ?)',
+                               (save_id.upper() if has_row_id else '', content, '{}'))
+    finally:
+        connection.close()
+    har = _har(tmp_path, [_download_entry(crypto, INNER_KEY[:8])])
+    monkeypatch.setenv('GUANXING_WORKSPACE', str(tmp_path))
+    # 即使显式账号与数据库相符，也要单独核对 HAR。
+    args = ['auto', str(har), '--db', str(db), '--account', database_account, '--mem', 'off']
+    if not same_account:
+        assert main(args) == 2
+        assert not list(tmp_path.rglob('dat.meta.json'))
+        args.append('--allow-account-mismatch')
+    assert main(args) == 0
+    meta_file, = tmp_path.rglob('dat.meta.json')
+    meta = json.loads(meta_file.read_text('utf-8'))
+    assert meta['source'] == str(db)
+    assert meta['account'] == database_account
+    assert meta['server'] == '2'
+    assert meta['save_id'].lower() == save_id
+    assert bool(meta['warnings']) is (not same_account)
+    assert json.loads(meta_file.with_name('dat.json').read_text('utf-8')) == plain
+
+
+@pytest.mark.parametrize('answer,accepted', [('', False), ('n', False), ('y', True)])
+def test_wizard_account_conflict_requires_explicit_confirmation(tmp_path, monkeypatch, answer, accepted):
+    progress = RecordingProgress()
+    choices = InteractivePrompter(build_settings(workspace=tmp_path), progress)
+    monkeypatch.setattr('builtins.input', lambda *_: answer)
+    if accepted:
+        choices.confirm_database_account('HAR 账号与数据库不符')
+    else:
+        with pytest.raises(CancelledError):
+            choices.confirm_database_account('HAR 账号与数据库不符')
+    assert progress.warns

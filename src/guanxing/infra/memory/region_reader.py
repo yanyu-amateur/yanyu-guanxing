@@ -30,7 +30,6 @@ class ProcessMemoryImpl(ProcessMemory):
         self.adb = adb
         self.timeout = timeout
 
-    # ────────────────────── 区域 ──────────────────────
     def maps_text(self, pid: str) -> str:
         return self.adb.sh(f'cat /proc/{pid}/maps', timeout=self.timeout)
 
@@ -40,7 +39,6 @@ class ProcessMemoryImpl(ProcessMemory):
             parse_maps(self.maps_text(pid)), anon_only=anon_only, min_kb=min_kb,
         )
 
-    # ────────────────────── 读取 ──────────────────────
     def read_region(self, pid: str, region: Region, *, max_mb: int = 64,
                     chunk_mb: int = 64) -> bytes:
         """按 ``chunk_mb`` 分块读回整段；不可读的块跳过（返回内容可能比预期短）。
@@ -66,7 +64,38 @@ class ProcessMemoryImpl(ProcessMemory):
             offset += pages * PAGE
         return bytes(buf)
 
+    def read_tokens(self, pid: str, region: Region, *,
+                    max_mb: int = 64, token_len: int = 8) -> list[str]:
+        """在设备侧用 ``strings | awk`` 只把 8 字符 token 传回来。
+
+        Args:
+            pid: 目标进程号。
+            region: 要扫的区域。
+            max_mb: 单段最多读多少 MB。
+            token_len: 只要这么长的 token。
+        Returns:
+            token 列表；设备没有 ``strings`` 时返回空，调用方自己兜底。
+        """
+        size = min(region.size, max_mb * 1048576) if max_mb else region.size
+        size -= size % PAGE
+        pages = size // PAGE
+        if pages <= 0:
+            return []
+        cmd = (f'dd if=/proc/{pid}/mem bs={PAGE} skip={region.start // PAGE} '
+               f'count={pages} 2>/dev/null | strings -n {token_len} '
+               f"| awk 'length=={token_len}'")
+        try:
+            out = self.adb.exec_out(cmd, timeout=self.timeout)
+        except MultipleDevices:
+            raise
+        except (ADBTimeout, ADBError) as exc:
+            logger.debug('token 抽取失败 skip=%s pages=%s: %s',
+                         region.start // PAGE, pages, exc)
+            return []
+        return [t.decode('latin-1') for t in out.split() if len(t) == token_len]
+
     def _read_pages(self, pid: str, skip: int, pages: int) -> bytes:
+        """按页读一段内存；不可读的页跳过，超时要上抛。"""
         cmd = (f'dd if=/proc/{pid}/mem bs={PAGE} skip={skip} count={pages} '
                f'2>/dev/null')
         try:

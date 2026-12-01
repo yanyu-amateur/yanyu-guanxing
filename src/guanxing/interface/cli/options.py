@@ -45,7 +45,7 @@ IMPORT_OPTIONS: tuple[tuple[tuple[str, ...], dict], ...] = (
       'help': '从模拟器里取 dat.db（local 不给路径时本来就会取；'
               'capture 遇到新版 HAR 用这条）'}),
     (('--outer-key',),
-     {'metavar': 'KEY', 'default': None, 'help': '外层密钥（16 位，每账号一把）'}),
+     {'metavar': 'KEY', 'default': None, 'help': '外层密钥（16 个字符）'}),
     (('--inner-key',),
      {'metavar': 'KEY', 'default': None,
       'help': '内层密钥（psw+渠道后缀），一般不用手填'}),
@@ -85,6 +85,9 @@ def add_import_options(parser: argparse.ArgumentParser, *, with_db: bool = True)
     options = IMPORT_OPTIONS if with_db else tuple(
         (flags, kwargs) for flags, kwargs in IMPORT_OPTIONS if flags != ('--db',))
     _add(parser, options, inherited=False)
+    if with_db:
+        parser.add_argument('--allow-account-mismatch', action='store_true',
+                            help='HAR 辅助导入时，允许账号不符并以 dat.db 为准')
 
 
 __all__ = ['IMPORT_OPTIONS', 'RUN_OPTIONS', 'add_import_options', 'add_run_options']

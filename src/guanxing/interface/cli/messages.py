@@ -41,7 +41,8 @@ def _outer_key(err: AppError) -> list[str]:
         return [
             '想让它从模拟器内存里挖，就去掉 --mem off 再跑一次',
             f'手上有 16 位外层密钥就直接给: {HINT_CMD} local <dat.db> --outer-key <16 位>',
-            '外层密钥每账号一把、内容固定，拿到一次就记进 keys.local.json，以后不用再挖',
+            '已测官服版本的外层密钥与设备、账号都有关，'
+            '已验证的值保存在 keys.local.json，后续会按当前存档校验',
         ]
     if err.psw_available:
         return [
@@ -56,13 +57,13 @@ def _outer_key(err: AppError) -> list[str]:
     if err.command == 'mem' or err.tag == REASON_NEEDS_MEMORY:
         # 要么正要扫内存（tag），要么已经扫过还是没挖到（command='mem'）
         return [
-            '请回到游戏：重新登录 → 进入角色界面 → 点一次保存，再重试'
-            '（密钥只在角色界面驻留，切走就没了）',
+            '请回到游戏：重新登录 → 进入角色界面 → 点一次保存，再重试',
             '确认模拟器已开 root（MuMu 默认开；雷电/夜神要在设置里打开）',
             f'手上有 16 位外层密钥就直接给: {HINT_CMD} local <dat.db> --outer-key <16 位>',
         ]
     return [
-        '外层密钥每账号一把、内容固定，拿到一次就记进 keys.local.json，以后不用再挖',
+        '已测官服版本的外层密钥与设备、账号都有关，'
+        '已验证的值保存在 keys.local.json，后续会按当前存档校验',
         f'有密钥就手填: {HINT_CMD} local <dat.db> --outer-key <16 位外层密钥>',
         f'没有就跑 {HINT_CMD}（无参数进向导）：会读 dat.db，查不到就扫模拟器内存挖出来',
     ]
@@ -84,7 +85,7 @@ def _inner_key(err: AppError) -> list[str]:
         ]
     return [
         f'版本 {version} 的 psw 和渠道后缀都没对上：表里没有，内存里也没挖到',
-        '先在模拟器上重新登录 → 进角色 → 存一次档，再重试（psw 只在角色界面驻留）',
+        '先在模拟器上重新登录 → 进角色 → 存一次档，再重试',
         f'还不行就用抓包补这一步：{HINT_CMD} capture <har>'
         '（HAR 里的 download 响应能直接给出 psw，会写进 keys.json）',
         '注意：新版 HAR 只提供 psw，外层密钥它给不了——外层还是得靠内存挖或手填',

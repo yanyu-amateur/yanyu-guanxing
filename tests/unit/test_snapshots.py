@@ -10,6 +10,7 @@ from guanxing.application.services.snapshots import (
     load_plain_save,
 )
 from guanxing.infra.fs.local import FileSystemImpl
+from guanxing.interface.cli.interactive.wizard import snapshot_label
 
 
 def _make(root: Path, group: str, stamp: str, meta: dict, data: dict | None = None) -> Path:
@@ -80,6 +81,6 @@ def test_load_plain_save_missing_file(tmp_path: Path) -> None:
 def test_snapshot_label_contains_key_fields() -> None:
     snap = Snapshot(directory=Path('/x/android-s1-nick/20260101-000000'),
                     meta={'nick': '测试角色', 'version': '00070001', 'field_count': 221})
-    text = snap.label()
+    text = snapshot_label(snap)
     assert '测试角色' in text and '00070001' in text and '221' in text
     assert '1)' not in text, '序号由 choose() 统一加，label 不该自带'

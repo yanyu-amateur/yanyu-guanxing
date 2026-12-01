@@ -16,6 +16,9 @@ class MemoryCandidates:
     anchored: frozenset[bytes]
     psw_anchored: frozenset[bytes]
     psows: frozenset[str] = frozenset()
+    # 长度为 8 的可打印 token：外层密钥的两个 hex 半段与内层 psw 都在这里。
+    # 外层要把它们两两组合验证（哪一半是共享的未证实），内层则直接拼渠道后缀。
+    tokens: frozenset[str] = frozenset()
 
     def inner_pool(self) -> set[bytes]:
         """内层爆破的原始候选：三类取并。"""
@@ -30,6 +33,7 @@ class MemoryCandidates:
             self.anchored | other.anchored,
             self.psw_anchored | other.psw_anchored,
             self.psows | other.psows,
+            self.tokens | other.tokens,
         )
 
 

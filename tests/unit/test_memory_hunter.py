@@ -54,7 +54,8 @@ class FakeMemory:
 
 def _hunter(blob: bytes, *, pid: str | None = '4242',
             table: KeyTable | None = None,
-            progress: ProgressSink | None = None) -> MemoryKeyHunter:
+            progress: ProgressSink | None = None,
+            memory=None) -> MemoryKeyHunter:
     """搭一台只用假设备/假内存的门面；progress 省略时挂记录器。"""
     xxtea = XXTEACrypto()
     envelope = SaveEnvelope(xxtea, table or KeyTable())
@@ -62,7 +63,7 @@ def _hunter(blob: bytes, *, pid: str | None = '4242',
     executor = CrackExecutorImpl(xxtea, Oracle(xxtea), threshold=10**9, max_workers=1)
     return MemoryKeyHunter(
         open_device=lambda **kw: FakeDevice(pid),
-        open_memory=lambda **kw: FakeMemory(blob),
+        open_memory=lambda **kw: memory or FakeMemory(blob),
         executor=executor,
         xxtea=xxtea,
         envelope=envelope,
@@ -84,6 +85,75 @@ def test_crack_outer_key_from_memory() -> None:
     hunter = _hunter(OUTER_KEY.encode() + b'\x00padding\x00')
 
     assert hunter.outer_key(content) == OUTER_KEY
+
+
+class _TokenMemory(FakeMemory):
+    """模拟设备端 ``strings`` 抽 token：只返回 8 字符 token，不回整段内存。"""
+
+    def __init__(self, tokens: list[str]) -> None:
+        super().__init__(b'')
+        self.tokens = tokens
+
+    def read_tokens(self, pid, region, *, max_mb: int = 64):
+        return list(self.tokens)
+
+
+def test_token_mode_does_not_report_unreadable_memory() -> None:
+    """token 模式本来就只回 token、不回整段，不能因此误报「内存读不出来」。
+
+    真机上踩过：每段都被算成读不出来，警告报到 808.5MB，看着像扫失败了，
+    其实那些内存是正常扫过的。
+    """
+    class _TokenOnly:
+        """只有设备端 token 抽取可用，本地读整段一律返回空。"""
+
+        def regions(self, pid, *, anon_only=True, min_kb=64, max_mb=None):
+            return [Region(start=0x1000, end=0x1000 + 4 * 1024 * 1024)]
+
+        def read_region(self, pid, region, *, max_mb=64, chunk_mb=64,
+                        on_progress=None):
+            return b''
+
+        def read_tokens(self, pid, region, *, max_mb=64):
+            return ['a1b2c3d4', '0f1e2d3c']
+
+    recorder = RecordingProgress()
+    hunter = _hunter(b'', progress=recorder, memory=_TokenOnly())
+
+    hunter.scanner.scan('4242', 'android')
+
+    assert '读不出来' not in ' | '.join(recorder.warns)
+
+
+def test_outer_key_recovered_from_two_8_char_halves() -> None:
+    """真机形态：完整 16 串不在内存，只有两个 8 位 hex 半段，两两组合要能拼出来。"""
+    head, tail = 'a1b2c3d4', '0f1e2d3c'
+    key = head + tail
+    envelope = SaveEnvelope(XXTEACrypto(), KeyTable())
+    content = envelope.build_new({'a': 1}, VERSION, PSW + SUFFIX, key,
+                                 marker='dnkemiea')
+    hunter = _hunter(b'', memory=_TokenMemory([head, tail, 'zzzzzzzz']))
+
+    assert hunter.outer_key(content) == key
+
+
+def test_known_halves_combine_without_reading_memory() -> None:
+    """半段都学过时（同设备换账号/换存档），不该再去扫一遍几 GB 内存。"""
+    head, tail = 'a1b2c3d4', '0f1e2d3c'
+    key = head + tail
+    table = KeyTable()
+    table.add_outer_half('android', head)
+    table.add_outer_half('android', tail)
+    envelope = SaveEnvelope(XXTEACrypto(), table)
+    content = envelope.build_new({'a': 1}, VERSION, PSW + SUFFIX, key,
+                                 marker='dnkemiea')
+    recorder = RecordingProgress()
+    # 内存里什么都抽不到：只有走「已知半段组合」这一条路才可能成功
+    hunter = _hunter(b'', table=table, progress=recorder,
+                     memory=_TokenMemory([]))
+
+    assert hunter.outer_key(content) == key
+    assert '已知半段组合' in recorder.events
 
 
 def test_crack_outer_key_reports_when_nothing_matches() -> None:

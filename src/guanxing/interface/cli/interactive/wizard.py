@@ -1,30 +1,22 @@
-"""python run.py 无参时的交互主流程：先选已有存档直接看网页，或走 local/capture 导入新的。
-
-local 走「进角色存档 → 查本地钥匙 → 没有就扫内存」；capture 只用 HAR 补密钥或读旧版存档。
-注意：导入流程在 ``cli/flow.py`` 里，这里只提供"每一步都问"的 Prompter 与快照入口。
-"""
+"""交互向导负责菜单、选择和结果展示。"""
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from guanxing.application.packs import CryptoStack, DeviceStack, StorageStack
 from guanxing.application.ports.device import DeviceInfo, RemoteFile
-from guanxing.application.services.snapshots import (
-    Snapshot,
-    list_snapshots,
-    load_plain_save,
-)
-from guanxing.application.usecases.publish_web import publish_web
+from guanxing.application.ports.interaction import Prompter
+from guanxing.application.services.snapshots import Snapshot
+from guanxing.application.use_cases import UseCases
 from guanxing.domain.errors import OuterKeyUnavailable
-from guanxing.shared.errors import AppError
+from guanxing.shared.errors import AppError, CancelledError
 from guanxing.shared.progress import ProgressSink
 from guanxing.shared.settings import Settings
 from guanxing.shared.text import human_size
 
 from ..exit_codes import EXIT_OK
-from ..flow import FlowRequest, FlowRunner, Prompter, run_capture, run_local
+from ..report import print_outcome
 from .prompts import ask, choose, confirm
 
 
@@ -60,7 +52,7 @@ class InteractivePrompter(Prompter):
     def confirm_scan(self, _exc: OuterKeyUnavailable) -> bool:
         """是否允许扫内存：只读，但会占几百 MB 带宽与十几秒，值得问一句。"""
         return confirm(
-            '本地没有这个存档的外层密钥（新版存档每账号一把）。\n'
+            '本地没有这个存档的外层密钥。\n'
             '是否从模拟器进程内存中获取？（需要模拟器已开 root、正登录同一账号，只读不修改）\n'
             '如继续，请先重新登录游戏 - 进角色界面 - 点一次保存\n'
             '接下来可能要几分钟（要扫模拟器内存）',
@@ -71,26 +63,31 @@ class InteractivePrompter(Prompter):
         """让用户手填外层密钥；回车表示放弃。"""
         return ask('本地没有可用外层密钥，请粘贴 16 位外层密钥（回车跳过）', default='') or None
 
+    def confirm_database_account(self, message: str) -> None:
+        self.progress.warn(message)
+        if not confirm('以数据库中的存档继续导入？', default=False):
+            raise CancelledError('取消导入')
+
     def before_pull(self) -> None:
         self.progress.info('开始识别模拟器并拉取 dat.db（可能要几秒）……')
 
 
-def run_wizard(settings: Settings, crypto: CryptoStack, storage: StorageStack,
-               device: DeviceStack, progress: ProgressSink) -> int:
+def run_wizard(settings: Settings, cases: UseCases, progress: ProgressSink) -> int:
     """向导主函数，返回退出码。"""
     _banner()
-    snapshots = list_snapshots(storage.fs, Path(settings.out_dir))
+    snapshots = cases.list_snapshots()
 
     if snapshots:
         # 这里的 0 是"导入新的"，不是"返回"——标签必须跟着这个语义走
         picked = choose(
             '已导入的存档（选 0 表示导入新的）',
-            [s.label() for s in snapshots],
+            [snapshot_label(s) for s in snapshots],
             default=0,
             zero_label='导入新的存档',
         )
         if picked:
-            return _open_snapshot(snapshots[picked - 1], settings, storage, progress)
+            cases.open_snapshot(snapshots[picked - 1])
+            return EXIT_OK
     else:
         print(f'\n（{settings.out_dir} 下还没有导入过存档）')
 
@@ -102,26 +99,25 @@ def run_wizard(settings: Settings, crypto: CryptoStack, storage: StorageStack,
     if mode == 0:
         return EXIT_OK
 
-    req = FlowRequest(allow_device=True)
-    if mode == 1:
-        return _finish(run_local, req, settings, crypto, storage, device, progress)
-    har = ask('HAR 文件路径')
-    if not har:
-        raise AppError('没有提供 HAR 文件')
-    return _finish(run_capture, replace(req, source=Path(har)),
-                   settings, crypto, storage, device, progress)
+    req = replace(cases.defaults, allow_device=True)
+    run = cases.local if mode == 1 else cases.capture
+    if mode == 2:
+        har = ask('HAR 文件路径')
+        if not har:
+            raise AppError('没有提供 HAR 文件')
+        req = replace(req, source=Path(har))
 
-
-def _finish(run: FlowRunner, req: FlowRequest, settings: Settings,
-            crypto: CryptoStack, storage: StorageStack, device: DeviceStack,
-            progress: ProgressSink) -> int:
-    """跑完导入后问一句要不要打开网页。"""
-    outcome = run(req, settings, crypto, storage, device, progress,
-                  InteractivePrompter(settings, progress))
+    outcome = run(req, InteractivePrompter(settings, progress))
+    print_outcome(outcome, progress, show_keys=settings.show_keys, notes=cases.key_notes())
     if confirm('导入成功，是否打开网页？', default=True):
-        return _open_payload(settings, outcome.data, outcome.to_meta(),
-                             storage, progress)
+        cases.publish(outcome.data, outcome.to_meta())
     return EXIT_OK
+
+
+def snapshot_label(snapshot: Snapshot) -> str:
+    """向导开屏的快照选项，序号由菜单添加。"""
+    return (f'{snapshot.group:<24} {snapshot.stamp}  '
+            f'v{snapshot.version}  {snapshot.nick}  字段 {snapshot.field_count}')
 
 
 def _save_label(item: RemoteFile, index: int) -> str:
@@ -139,22 +135,6 @@ def _save_label(item: RemoteFile, index: int) -> str:
     newest = '  ← 最新' if index == 0 else ''
     return (f'{server:<10} {account:<10} '
             f'{item.mtime or "?":<16} {human_size(item.size):>8}{newest}')
-
-
-def _open_snapshot(snapshot: Snapshot, settings: Settings, storage: StorageStack,
-                   progress: ProgressSink) -> int:
-    """把已导入的快照直接发布到网页。"""
-    data = load_plain_save(storage.fs, snapshot)
-    if data is None:
-        raise AppError(f'快照里没有可用的 dat.json: {snapshot.dat_json}')
-    return _open_payload(settings, data, snapshot.meta, storage, progress)
-
-
-def _open_payload(settings: Settings, data: dict | None, meta: dict | None,
-                  storage: StorageStack, progress: ProgressSink) -> int:
-    """把存档发布成网页并打开；返回退出码（这一步成功即视为整体成功）。"""
-    publish_web(settings, data, meta, storage, progress)
-    return EXIT_OK
 
 
 def _banner() -> None:

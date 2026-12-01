@@ -25,7 +25,8 @@ LOCAL_ENV_FIELDS = ('adb', 'serial', 'pkg')
 
 # 前四项由本模块/写入方负责；LOCAL_ENV_FIELDS 原样带过去
 _LOCAL_MANAGED = {'schema_version', 'outer_keys', 'outer_keys_by_acc',
-                  'outer_keys_by_id', '_说明', *LOCAL_ENV_FIELDS}
+                  'outer_keys_by_id', 'outer_halves_by_runtime',
+                  'outer_prefixes_by_runtime', '_说明', *LOCAL_ENV_FIELDS}
 
 
 @dataclass(frozen=True)
@@ -69,11 +70,11 @@ def migrate(
         )
 
     notes: list[str] = []
-    psows = _psows_of(doc)
+    psw_by_version = _read_psw_by_version(doc)
     suffixes = _suffixes_of(doc)
     known = {s for bucket in (known_suffixes or {}).values() for s in bucket}
     absorbed, has_legacy = _absorb_legacy(
-        doc.get('inner_keys'), psows, suffixes, notes, known=known)
+        doc.get('inner_keys'), psw_by_version, suffixes, notes, known=known)
 
     unknown = sorted(set(doc) - _MANAGED)
     if unknown:
@@ -82,7 +83,7 @@ def migrate(
     data = {
         'schema_version': CURRENT_SCHEMA,
         'channel_suffix_table': {k: v for k, v in suffixes.items() if v},
-        'version_psw_table': psows,
+        'version_psw_table': psw_by_version,
     }
     return Migration(data=data, from_version=version, notes=tuple(notes),
                      absorbed_legacy=has_legacy and absorbed > 0)
@@ -136,6 +137,13 @@ def migrate_local(raw: Mapping[str, Any] | None) -> LocalMigration:
         # 形状不对时不能装没事——这个文件里是用户自己的外层密钥
         notes.append('outer_keys 不是预期的 {账号: 密钥} 形状，已忽略（原文件已备份）')
     by_id = _buckets_of(doc.get('outer_keys_by_id'))
+    halves = _buckets_of(doc.get('outer_halves_by_runtime'))
+    # 兼容早期只存在本地的旧字段名
+    for runtime, items in _buckets_of(doc.get('outer_prefixes_by_runtime')).items():
+        bucket = halves.setdefault(runtime, [])
+        for item in items:
+            if item not in bucket:
+                bucket.append(item)
     env = _env_of(doc)
 
     unknown = sorted(set(doc) - _LOCAL_MANAGED)
@@ -146,6 +154,7 @@ def migrate_local(raw: Mapping[str, Any] | None) -> LocalMigration:
         'schema_version': LOCAL_SCHEMA,
         'outer_keys_by_acc': {k: v for k, v in by_acc.items() if v},
         'outer_keys_by_id': {k: v for k, v in by_id.items() if v},
+        'outer_halves_by_runtime': {k: v for k, v in halves.items() if v},
         **env,
     }
     return LocalMigration(data=data, from_version=version, env=env,
@@ -194,7 +203,7 @@ def _version_of(doc: Mapping[str, Any]) -> int:
     return 0
 
 
-def _psows_of(doc: Mapping[str, Any]) -> dict[str, str]:
+def _read_psw_by_version(doc: Mapping[str, Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     table = doc.get('version_psw_table')
     if not isinstance(table, dict):
@@ -223,7 +232,7 @@ def _suffixes_of(doc: Mapping[str, Any]) -> dict[str, list[str]]:
 
 def _absorb_legacy(
     items: object,
-    psows: dict[str, str],
+    psw_by_version: dict[str, str],
     suffixes: dict[str, list[str]],
     notes: list[str],
     *,
@@ -233,7 +242,7 @@ def _absorb_legacy(
 
     Args:
         items: inner_keys 列表。
-        psows: 版本到 psw 的表，就地写入。
+        psw_by_version: 版本到 psw 的表，就地写入。
         suffixes: 渠道到后缀的表，就地写入。
         notes: 迁移说明，就地追加。
         known: 已经认识的后缀，用来避免同一后缀重复登记。
@@ -252,11 +261,11 @@ def _absorb_legacy(
         psw, suffix = split_inner_key(str(item.get('key') or ''))
         if not version or not psw:
             continue
-        old = psows.get(version)
+        old = psw_by_version.get(version)
         if old and old != psw:
             notes.append(f'版本 {version} 的 psw 冲突：保留文件里的 {old}，忽略旧版表里的 {psw}')
         else:
-            psows[version] = psw
+            psw_by_version[version] = psw
         if suffix and suffix not in (known or set()) and not _has_suffix(suffixes, suffix):
             suffixes.setdefault(runtime, []).append(suffix)
         absorbed += 1

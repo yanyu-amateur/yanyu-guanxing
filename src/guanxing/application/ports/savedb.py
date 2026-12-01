@@ -1,7 +1,4 @@
-"""dat.db（sqlite）读写端口。
-
-简单读写，一账号一表，实现在 infra/savedb/sqlite_repo 
-"""
+"""存档数据库的读写接口。"""
 
 from pathlib import Path
 from typing import Protocol

@@ -4,8 +4,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+from guanxing.application.services import device_saves as ds
 from guanxing.application.services.output_layout import OutputLayout
-from guanxing.application.usecases import device_saves as ds
 from guanxing.infra.fs.local import FileSystemImpl
 from tests.support import RecordingProgress
 
@@ -59,11 +59,11 @@ def test_discard_removes_pulled_file(tmp_path: Path) -> None:
     pulled.parent.mkdir(parents=True)
     pulled.write_bytes(b'x')
 
-    ds.discard(pulled, progress=RecordingProgress())
+    ds.discard(FileSystemImpl(), pulled, progress=RecordingProgress())
 
     assert not pulled.exists()
     assert not pulled.parent.exists()          # 空目录一起清掉
 
 
 def test_discard_is_silent_when_missing(tmp_path: Path) -> None:
-    ds.discard(tmp_path / 'nope.db', progress=RecordingProgress())           # 不抛
+    ds.discard(FileSystemImpl(), tmp_path / 'nope.db', progress=RecordingProgress())           # 不抛

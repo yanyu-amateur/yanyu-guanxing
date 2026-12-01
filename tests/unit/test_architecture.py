@@ -65,24 +65,16 @@ def test_layer_must_not_import_upper_layers(layer: str) -> None:
     assert not offenders, '违反分层依赖:\n' + '\n'.join(offenders)
 
 
-# 唯一允许 import 兄弟用例的模块：它是"编排者"，职责就是把几个用例按顺序串起来。
-# 白名单写在测试里而不是注释里——新增编排者必须显式加进来，等于强制复核一次。
-_USECASE_COMPOSERS = {'run_import.py'}
+def test_import_routes_are_independent() -> None:
+    routes = SRC / 'application/features/imports'
+    for name, other in (('local', 'capture'), ('capture', 'local')):
+        imports = _imported_modules(routes / f'{name}.py')
+        assert f'guanxing.application.features.imports.{other}' not in imports
 
 
-def test_usecases_do_not_import_each_other() -> None:
-    root = SRC / 'application' / 'usecases'
-    if not root.is_dir():
-        pytest.skip('usecases 目录不存在')
-    offenders: list[str] = []
-    for path in sorted(root.glob('*.py')):
-        if path.name.startswith('_') or path.name in _USECASE_COMPOSERS:
-            continue
-        for module in _imported_modules(path):
-            if module.startswith('guanxing.application.usecases.') and not \
-                    module.rsplit('.', 1)[-1].startswith('_'):
-                offenders.append(f'{path.name} -> {module}')
-    assert not offenders, '用例之间不许互相 import:\n' + '\n'.join(offenders)
+def test_ui_does_not_assemble_import_dependencies() -> None:
+    for path in _py_files('interface'):
+        assert 'guanxing.application.packs' not in _imported_modules(path), path
 
 
 def test_no_print_outside_reporting() -> None:

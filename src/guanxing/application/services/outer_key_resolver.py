@@ -108,7 +108,7 @@ class OuterKeyResolver:
                 who = f'账号 {account} ' if account else ''
                 detail = f'已试 {tried} 个候选' if tried else '本地也没有任何缓存'
                 raise OuterKeyUnavailable(
-                    f'本地没有{who}的外层密钥（新版存档每账号一把；{detail}）',
+                    f'本地没有{who}的外层密钥（{detail}）',
                     tag=REASON_NEEDS_MEMORY,
                     tried=tried,
                     command='local',
@@ -124,6 +124,10 @@ class OuterKeyResolver:
                     retry_with_outer_key=False,
                 )
             is_new = self.keystore.remember_outer(account, key, save_id)
+            # 把这次验证有效的两个 8 位半段都记下来（不假定哪一半是共享的）：
+            # 同设备的后续账号只需用它们去拼，不用再跑几十万条两两组合。
+            for half in (key[:8], key[8:]):
+                self.keystore.remember_outer_half(runtime, half)
             self.progress.step('外层密钥', '已从进程内存爆破得到')
             if is_new:
                 self.progress.hint('已记入 keys.local.json，下次直接命中')

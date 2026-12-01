@@ -78,7 +78,7 @@ class SaveDecoder:
         if fmt is SaveFormatType.NEW:
             if not outer_key:
                 raise OuterKeyUnavailable(
-                    '这是新版存档，必须提供外层密钥（每账号一把）',
+                    '这是新版存档，必须提供外层密钥',
                     command='local',
                 )
             marker = content[:8]

@@ -10,8 +10,9 @@ import pytest
 
 from guanxing.application import packs
 from guanxing.application.ports.device import DeviceInfo, RemoteFile
-from guanxing.application.usecases import device_saves as ds
+from guanxing.application.services import device_saves as ds
 from guanxing.domain.save import naming
+from guanxing.infra.fs.local import FileSystemImpl
 from guanxing.shared.errors import ADBError, AppError
 from tests.support import RecordingProgress
 
@@ -64,7 +65,7 @@ def _device(gateway) -> packs.DeviceStack:
 
 def _storage(cache_dir: Path) -> packs.StorageStack:
     return packs.StorageStack(
-        fs=object(),
+        fs=FileSystemImpl(),
         layout=object(),
         open_savedb=lambda _p: object(),
         open_capture=lambda _p: object(),
@@ -151,7 +152,7 @@ def test_purge_cache_removes_stale_db_files(tmp_path: Path) -> None:
     user_db.write_bytes(b'x')
     _age(user_db, ds.CACHE_KEEP_SEC + 60)
 
-    assert ds.purge_cache(tmp_path, progress=RecordingProgress()) == 2
+    assert ds.purge_cache(FileSystemImpl(), tmp_path, progress=RecordingProgress()) == 2
     assert not old1.exists() and not old2.exists()
     assert keep.exists() and user_db.exists(), '只清本工具自己的、且放久了的临时档'
 
@@ -161,12 +162,12 @@ def test_purge_cache_keeps_fresh_files(tmp_path: Path) -> None:
     fresh = tmp_path / '20260101-010101-com.a.db'
     fresh.write_bytes(b'x')
 
-    assert ds.purge_cache(tmp_path, progress=RecordingProgress()) == 0
+    assert ds.purge_cache(FileSystemImpl(), tmp_path, progress=RecordingProgress()) == 0
     assert fresh.exists()
 
 
 def test_purge_cache_is_noop_when_dir_missing(tmp_path: Path) -> None:
-    assert ds.purge_cache(tmp_path / 'nope', progress=RecordingProgress()) == 0
+    assert ds.purge_cache(FileSystemImpl(), tmp_path / 'nope', progress=RecordingProgress()) == 0
 
 
 def test_pull_save_purges_previous_leftovers(tmp_path: Path) -> None:

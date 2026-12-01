@@ -149,6 +149,9 @@ def test_migrate_ignores_dirty_values() -> None:
 
 # ───────────────────── keys.local.json 的迁移 ─────────────────────
 # 旧版 keys.local.json 的形状（账号与密钥是合成值）
+TEST_SAVE_ID_A = '1' * 32
+TEST_SAVE_ID_B = '2' * 32
+
 LEGACY_LOCAL = {
     '_说明': ['外层密钥表'],
     'adb': r'C:\tools\platform-tools\adb.exe',
@@ -159,8 +162,8 @@ LEGACY_LOCAL = {
         'ACC0000000000000000000000000001': 'eeeEffffgggghhhh',
     },
     'outer_keys_by_id': {
-        '0123456789abcdef0123456789abcdef': 'aaaabbbbccccdddd',
-        'fedcba9876543210fedcba9876543210': 'iiiijjjjkkkkllll',
+        TEST_SAVE_ID_A: 'aaaabbbbccccdddd',
+        TEST_SAVE_ID_B: 'iiiijjjjkkkkllll',
     },
 }
 
@@ -246,7 +249,7 @@ def test_legacy_local_file_becomes_usable(tmp_path: Path) -> None:
     store, _table, local = _open_local(tmp_path, LEGACY_LOCAL)
 
     assert store.outer_candidates('acc000001@example.com', None) == ['aaaabbbbccccdddd']
-    assert store.outer_candidates(None, 'fedcba9876543210fedcba9876543210') == [
+    assert store.outer_candidates(None, TEST_SAVE_ID_B) == [
         'iiiijjjjkkkkllll']
 
     on_disk = json.loads(local.read_text(encoding='utf-8'))

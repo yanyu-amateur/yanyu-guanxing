@@ -5,9 +5,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from guanxing.application.dto import ImportOutcome
-from guanxing.application.ports.keystore import KeyStore
 from guanxing.shared.errors import AppError
 from guanxing.shared.logging import PROG
 from guanxing.shared.progress import ProgressSink
@@ -16,8 +16,11 @@ from guanxing.shared.text import redact
 from .messages import render
 
 
-def print_outcome(out: ImportOutcome, progress: ProgressSink, *, show_keys: bool) -> None:
+def print_outcome(out: ImportOutcome, progress: ProgressSink, *, show_keys: bool,
+                  notes: Sequence[str] = ()) -> None:
     """打印一次导入的结论行，走 step 所以 --quiet 下不输出。"""
+    for note in notes:
+        progress.hint(note)
     progress.step('结果', '成功' if out.ok else '未完成')
     progress.step('平台/区服', f'{out.runtime} / {out.server or "?"}')
     progress.step('角色', f'{out.nick or "?"}（版本 {out.version or "?"}）')
@@ -29,12 +32,6 @@ def print_outcome(out: ImportOutcome, progress: ProgressSink, *, show_keys: bool
         progress.warn(warning)
 
 
-def report_keystore_notes(keystore: KeyStore, progress: ProgressSink) -> None:
-    """报出"内置表的值与实际不符"这类运行期发现（不落盘，只提示）。"""
-    for line in keystore.report_runtime_conflicts():
-        progress.hint(line)
-
-
 def report_error(err: AppError, progress: ProgressSink) -> None:
     """把可预期错误翻成"一句话 + 若干提示"。"""
     message, hints = render(err)
@@ -43,4 +40,4 @@ def report_error(err: AppError, progress: ProgressSink) -> None:
         progress.hint(hint)
 
 
-__all__ = ['print_outcome', 'report_error', 'report_keystore_notes']
+__all__ = ['print_outcome', 'report_error']

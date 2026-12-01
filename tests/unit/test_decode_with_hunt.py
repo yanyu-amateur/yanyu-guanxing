@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from guanxing.application.packs import CryptoStack
-from guanxing.application.usecases._common import decode_with_hunt
+from guanxing.application.features.imports.decode import decode_with_hunt
 from guanxing.bootstrap import build_settings
 from guanxing.domain.errors import InnerKeyMissing, InnerKeyUnavailable
 from guanxing.domain.keys.resolver import inner_candidates

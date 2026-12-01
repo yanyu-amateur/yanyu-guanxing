@@ -27,3 +27,22 @@ class FileSystem(Protocol):
     def makedirs(self, path: Path) -> None: ...
 
     def list_dir(self, path: Path) -> Sequence[Path]: ...
+
+
+
+class SaveCacheFiles(Protocol):
+    """设备存档副本的文件操作。"""
+
+    def file_size(self, path: Path) -> int: ...
+
+    def purge_expired_saves(self, directory: Path, min_age_sec: int) -> int:
+        """清理达到保留期限的工具缓存文件，返回成功删除的数量。"""
+        ...
+
+    def discard_cached_save(self, path: Path) -> bool:
+        """删除临时副本并尝试清理空目录，文件删除失败时返回 False。"""
+        ...
+
+
+class WorkspaceFileSystem(FileSystem, SaveCacheFiles, Protocol):
+    """本地工作区提供的文本存储与设备缓存能力。"""

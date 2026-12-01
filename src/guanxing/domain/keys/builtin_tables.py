@@ -1,18 +1,16 @@
-"""外部 keys.json 丢失或没带过来时的内置兜底表（渠道后缀、版本 psw）。
-
-KeyTable 构造时用它播种，外部文件只能往上补，永远不能覆盖或删掉内置项。
-注意：新增版本只加行不改老行（老值都在设备上验过）；取值请用 channel_suffixes()/version_psw() 拿副本。
-"""
+"""内置协议表。调用方获取副本后可合并本地数据。"""
 from __future__ import annotations
 
-# ─────────────────── 渠道后缀（内层密钥 = psw + 后缀） ───────────────────
 BUILTIN_CHANNEL_SUFFIXES: dict[str, tuple[str, ...]] = {
     'android': ('po06ewkx', 'meeo0wmk'),
     'ios': ('yoqkmrtj',),
     'test_server': ('cgkmi4cq',),
 }
 
-# ─────────────────────── 版本号 -> 内层 psw ───────────────────────
+# 外层半段与设备、账号相关，内置表留空。
+BUILTIN_OUTER_HALVES: dict[str, tuple[str, ...]] = {}
+
+
 BUILTIN_VERSION_PSW: dict[str, str] = {
     '00072280': 'hjo0e3q9',
     '00072288': 'jkds85we',
@@ -25,16 +23,11 @@ BUILTIN_VERSION_PSW: dict[str, str] = {
     '00073440': 'pon1dxg7',
     '00073460': 'u52kw6lb',
     '00073570': 'xi9iz9h4',
+    '00073670': 'omr2iyuo',
     # '00073645': '15fgt27w',
     # '00073659': 'dasf34df',
     # '00073661': 'wmjhuy6d',
 }
-
-# ─────────────────── 外层标记：不收录 ───────────────────
-# 外层标记（content 开头的 8 字符，如 dnkemiea）不参与加解密，解密时原样切掉。
-# 识别存档靠形状（见 domain/save/format.py），换标记不需要发版。
-# 唯一用到标记的地方是"自己造一份 content"，那用 constants.DEFAULT_SAVE_MARKER。
-
 
 def channel_suffixes() -> dict[str, list[str]]:
     """渠道后缀的可变副本（每个调用方各拿一份，互不影响）。"""
@@ -46,9 +39,16 @@ def version_psw() -> dict[str, str]:
     return dict(BUILTIN_VERSION_PSW)
 
 
+def outer_halves() -> dict[str, list[str]]:
+    """外层密钥已学到的 8 位半段（可变副本，按 runtime 分组）。"""
+    return {runtime: list(items) for runtime, items in BUILTIN_OUTER_HALVES.items()}
+
+
 __all__ = [
     'BUILTIN_CHANNEL_SUFFIXES',
+    'BUILTIN_OUTER_HALVES',
     'BUILTIN_VERSION_PSW',
     'channel_suffixes',
+    'outer_halves',
     'version_psw',
 ]

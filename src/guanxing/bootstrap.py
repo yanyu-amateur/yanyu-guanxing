@@ -6,21 +6,36 @@ import 期不要读环境变量或构造对象，否则测试之间会互相污�
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
+from guanxing.application.dto import ImportRequest
+from guanxing.application.features.har.legacy import parse_legacy
+from guanxing.application.features.har.reader import CaptureParser, analyze_capture
+from guanxing.application.features.imports.capture import ImportCapture, decode_capture
+from guanxing.application.features.imports.device_source import borrowed_save
+from guanxing.application.features.imports.local import ImportLocal, decode_local
+from guanxing.application.features.imports.save_output import export_snapshot
+from guanxing.application.features.web.open_snapshot import open_snapshot
+from guanxing.application.features.web.publish import PublishWeb
 from guanxing.application.packs import CryptoStack, DeviceStack, StorageStack
+from guanxing.application.ports.interaction import Prompter
+from guanxing.application.services.device_saves import Picked, fetch_save, purge_cache
 from guanxing.application.services.memory_hunter import MemoryKeyHunter
 from guanxing.application.services.outer_key_resolver import OuterKeyResolver
 from guanxing.application.services.output_layout import OutputLayout
 from guanxing.application.services.save_decoder import SaveDecoder
+from guanxing.application.services.snapshots import list_snapshots, load_plain_save
+from guanxing.application.use_cases import UseCases
 from guanxing.domain.channels import GAME_PACKAGES
 from guanxing.domain.crypto.oracle import Oracle
 from guanxing.domain.crypto.xxtea import XXTEACrypto
 from guanxing.domain.keys.table import KeyTable
 from guanxing.domain.protocol.keys import ProtocolKeyDeriver
 from guanxing.domain.save.envelope import SaveEnvelope
-from guanxing.infra.capture.har_reader import HarReaderImpl
+from guanxing.infra.capture.har_reader import read_har
 from guanxing.infra.crypto.pool import CrackExecutorImpl
 from guanxing.infra.device.adb_client import DeviceGatewayImpl
 from guanxing.infra.fs.local import FileSystemImpl
@@ -148,12 +163,9 @@ def build_stacks(
         fs=fs,
         layout=layout,
         open_savedb=DBProcessorImpl,
-        open_capture=HarReaderImpl,
+        open_capture=read_har,
         cache_dir=Path(settings.cache_dir),
         clock=datetime.now,
-        write_local_save=write_local_save,
-        open_url=open_url,
-        is_elevated=is_elevated,
     )
     device = DeviceStack(open_device=_open_device,
                          use_serial=_use_serial,
@@ -161,4 +173,42 @@ def build_stacks(
     return crypto, storage, device
 
 
-__all__ = ['build_progress', 'build_settings', 'build_stacks']
+def build_use_cases(settings: Settings, progress: ProgressSink, *,
+                    capture_parsers: Sequence[CaptureParser] = ()) -> UseCases:
+    """装配可独立调用的用例。扩展解析器按给定顺序尝试，最后使用既有协议。"""
+    crypto, storage, device = build_stacks(settings, progress)
+
+    def pull(choices: Prompter) -> Picked | None:
+        return fetch_save(device, storage, package=settings.package, serial=settings.serial,
+                          device_chooser=choices.choose_device, save_chooser=choices.choose_save,
+                          progress=progress)
+
+    device_source = partial(borrowed_save, pull=pull, fs=storage.fs, progress=progress)
+
+    def read_save_row(path: Path) -> dict[str, str]:
+        return storage.open_savedb(path).read_save()
+
+    export = partial(export_snapshot, layout=storage.layout, clock=storage.clock)
+    import_database_save = partial(decode_local, crypto=crypto, read_row=read_save_row, export=export)
+    import_capture_save = partial(decode_capture, crypto=crypto, read_row=read_save_row,
+                                  export=export, progress=progress)
+    legacy = partial(parse_legacy, crypto=crypto, progress=progress)
+    analyze = partial(analyze_capture, open_capture=storage.open_capture,
+                      parsers=(*capture_parsers, legacy))
+    publish = PublishWeb(Path(settings.web_dir), write_local_save, storage.fs.exists,
+                         open_url, is_elevated, progress)
+    return UseCases(
+        defaults=ImportRequest(runtime=settings.runtime, mem_mode=settings.mem_mode,
+                               out_dir=Path(settings.out_dir)),
+        local=ImportLocal(import_database_save, device_source, progress),
+        capture=ImportCapture(analyze, import_capture_save, device_source, progress),
+        purge_save_cache=partial(purge_cache, storage.fs, storage.cache_dir, progress=progress),
+        list_snapshots=partial(list_snapshots, storage.fs, Path(settings.out_dir)),
+        open_snapshot=partial(open_snapshot, load=partial(load_plain_save, storage.fs),
+                              publish=publish),
+        publish=publish,
+        key_notes=crypto.keystore.report_runtime_conflicts,
+    )
+
+
+__all__ = ['build_progress', 'build_settings', 'build_stacks', 'build_use_cases']

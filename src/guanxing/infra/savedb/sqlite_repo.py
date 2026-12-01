@@ -1,8 +1,4 @@
-"""dat.db 的 sqlite 实现（DBProcessor 端口）。
-
-一个 dat.db 就是一份存档：玩家每次登录落盘的都是同一个文件
-换账号/换角色是另外的库文件
-"""
+"""SQLite 存档库适配器。"""
 
 import sqlite3
 from contextlib import AbstractContextManager

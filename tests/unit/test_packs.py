@@ -10,10 +10,11 @@ import pytest
 
 from guanxing.application import packs
 from guanxing.application.dto import ImportOutcome, ImportRequest
-from guanxing.application.usecases._common import emit, pick_nick
+from guanxing.application.features.imports.save_output import export_snapshot
 from guanxing.bootstrap import build_settings
+from guanxing.domain.save.player import character_name_from_save
 from guanxing.shared.errors import AppError
-from tests.support import RecordingProgress, stacks_for
+from tests.support import stacks_for
 
 
 def _settings(tmp_path: Path):
@@ -54,7 +55,7 @@ def test_packs_have_no_behaviour() -> None:
         assert methods == [], f'{cls.__name__} 不应有方法，却有 {methods}'
 
 
-# ── emit 的单一来源守卫 ──
+# ── export_snapshot 的单一来源守卫 ──
 def _storage(tmp_path: Path) -> packs.StorageStack:
     class _Layout:
         def make_snapshot_dir(self, *_a, **_kw):  # noqa: ANN001
@@ -77,15 +78,16 @@ def test_emit_refuses_missing_out_dir(tmp_path: Path) -> None:
     req = ImportRequest(source=tmp_path / 'dat.db', out_dir=None)
 
     with pytest.raises(AppError) as err:
-        emit(out, req, _storage(tmp_path), RecordingProgress())
+        storage = _storage(tmp_path)
+        export_snapshot(out, req.options(), storage.layout, storage.clock)
     assert 'out_dir' in err.value.message
 
 
 # ───────────────────── 角色名只在 MainRole.Name ─────────────────────
-def test_pick_nick_reads_main_role_name() -> None:
+def test_character_name_reads_main_role_name() -> None:
     """真实存档的角色名就在顶层 ``MainRole.Name``（全量模型里也确认如此）。"""
-    assert pick_nick({'MainRole': {'Name': '游戏角色'}}) == '游戏角色'
-    assert pick_nick({'MainRole': {'Name': '  游戏角色  '}}) == '游戏角色'
+    assert character_name_from_save({'MainRole': {'Name': '游戏角色'}}) == '游戏角色'
+    assert character_name_from_save({'MainRole': {'Name': '  游戏角色  '}}) == '游戏角色'
 
 
 @pytest.mark.parametrize('data', [
@@ -100,6 +102,6 @@ def test_pick_nick_reads_main_role_name() -> None:
     {'nick': '只有假路径才有'},
     {'mainRole': {'name': '只有假路径才有'}},
 ])
-def test_pick_nick_returns_empty_for_missing_or_wrong_shapes(data) -> None:
+def test_character_name_returns_empty_for_missing_or_wrong_shapes(data) -> None:
     """取不到就返回空串，交给调用方退化成 unnamed；不猜别的键。"""
-    assert pick_nick(data) == ''
+    assert character_name_from_save(data) == ''

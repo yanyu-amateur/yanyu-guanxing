@@ -10,18 +10,20 @@ from pathlib import Path
 
 import pytest
 
+from guanxing import bootstrap
+from guanxing.application.dto import ImportRequest
+from guanxing.application.features.imports.choices import DefaultChoices
 from guanxing.application.ports.device import RemoteFile
-from guanxing.application.usecases.device_saves import CACHE_KEEP_SEC, Picked
+from guanxing.application.services.device_saves import CACHE_KEEP_SEC, Picked
 from guanxing.bootstrap import build_settings
 from guanxing.infra.reporting.log_sink import INDENT
-from guanxing.interface.cli import app, flow
+from guanxing.interface.cli import app
 from guanxing.interface.cli.app import build_parser, main
 from guanxing.interface.cli.exit_codes import EXIT_OK, EXIT_USER
-from guanxing.interface.cli.flow import FlowRequest
 from guanxing.shared.console import take_input_mark
 from guanxing.shared.errors import CancelledError, HarError
 from guanxing.shared.settings import MemMode
-from tests.support import RecordingProgress, stacks_for
+from tests.support import RecordingProgress
 
 
 @pytest.fixture(autouse=True)
@@ -204,14 +206,14 @@ def test_local_without_path_pulls_from_device(tmp_path: Path, monkeypatch) -> No
     seen: dict = {}
     local_db = tmp_path / 'pulled.db'
     local_db.write_bytes(b'x')
-    monkeypatch.setattr(flow, 'fetch_save',
+    monkeypatch.setattr(bootstrap, 'fetch_save',
                         lambda *_a, **_kw: seen.update(hit=True)
                         or Picked(local=local_db,
                                   remote=RemoteFile('/d/files/a/server1/dat.db', 1, ''),
                                   serial='emu-1'))
     monkeypatch.setattr(
-        'guanxing.application.usecases.run_import.import_local',
-        lambda req, *a, progress=None: ImportOutcome(ok=True, nick='x'))
+        'guanxing.bootstrap.decode_local',
+        lambda req, *a, **kwargs: ImportOutcome(ok=True, nick='x'))
 
     assert main(['local']) == EXIT_OK
     assert seen.get('hit') is True
@@ -221,27 +223,24 @@ def test_auto_picks_entry_by_suffix(tmp_path: Path) -> None:
     """auto 只在命令行里判一次扩展名：.db 走 local，其余走 capture。"""
     db = tmp_path / 'dat.db'
     har = tmp_path / 'x.har'
-    assert app._to_flow_request(app.build_parser().parse_args(['auto', str(db)]))[0] \
-        is flow.run_local
-    assert app._to_flow_request(app.build_parser().parse_args(['auto', str(har)]))[0] \
-        is flow.run_capture
+    cases = bootstrap.build_use_cases(build_settings(workspace=tmp_path), RecordingProgress())
+    assert app._import_command(app.parse_argv(['auto', str(db)]), cases)[0] is cases.local
+    assert app._import_command(app.parse_argv(['auto', str(har)]), cases)[0] is cases.capture
 
 
 def test_capture_reports_unreadable_har_before_pulling(monkeypatch, tmp_path: Path) -> None:
     """读不了 HAR 就直接上抛：不能默默当成"新版存档"再去白拉一次设备存档。"""
     settings = build_settings(workspace=tmp_path)
-    crypto, storage, device = stacks_for(settings)
     bad = tmp_path / 'bad.har'
     bad.write_text('{"log": {}}', encoding='utf-8')
 
     def boom(*_a, **_kw):
         raise AssertionError('HAR 都读不了，不该去碰设备')
 
-    monkeypatch.setattr(flow, 'fetch_save', boom)
+    monkeypatch.setattr(bootstrap, 'fetch_save', boom)
     with pytest.raises(HarError):
-        flow.run_capture(FlowRequest(source=bad, allow_device=True),
-                         settings, crypto, storage, device, RecordingProgress(),
-                         flow.SilentPrompter(RecordingProgress()))
+        bootstrap.build_use_cases(settings, RecordingProgress()).capture(
+            ImportRequest(source=bad, allow_device=True), DefaultChoices(RecordingProgress()))
 
 
 def test_capture_with_db_does_not_claim_har_has_save(
@@ -255,7 +254,7 @@ def test_capture_with_db_does_not_claim_har_has_save(
                  '--from-device']) == EXIT_USER
     err = capsys.readouterr().err
     assert 'HAR 自带存档' not in err
-    assert '只提供 psw' in err
+    assert 'acc' in err
 
 
 def test_failed_import_tells_where_the_pulled_db_is(
@@ -268,7 +267,10 @@ def test_failed_import_tells_where_the_pulled_db_is(
     pulled.parent.mkdir(parents=True)
     pulled.write_bytes(b'x')
 
-    monkeypatch.setattr(flow, 'fetch_save',
+    from guanxing.application.dto import CaptureProbe
+    monkeypatch.setattr(bootstrap, 'analyze_capture',
+                        lambda *a, **kw: CaptureProbe(account='test'))
+    monkeypatch.setattr(bootstrap, 'fetch_save',
                         lambda *_a, **_kw: Picked(
                             local=pulled,
                             remote=RemoteFile('/d/files/a/server1/dat.db', 1, ''),

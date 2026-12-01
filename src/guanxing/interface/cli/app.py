@@ -11,8 +11,10 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from guanxing.application.usecases.device_saves import purge_cache
-from guanxing.bootstrap import build_progress, build_settings, build_stacks
+from guanxing.application.dto import ImportRequest
+from guanxing.application.features.imports.choices import DefaultChoices
+from guanxing.application.use_cases import ImportRoute, UseCases
+from guanxing.bootstrap import build_progress, build_settings, build_use_cases
 from guanxing.domain.save.naming import DB_SUFFIX
 from guanxing.shared.errors import AppError, CancelledError
 from guanxing.shared.logging import PROG, setup_logging
@@ -25,9 +27,8 @@ from .exit_codes import (
     EXIT_UNEXPECTED,
     EXIT_USER,
 )
-from .flow import FlowRequest, FlowRunner, SilentPrompter, run_capture, run_local
 from .options import add_import_options, add_run_options
-from .report import report_error
+from .report import print_outcome, report_error
 
 
 # ───────────────────────── 主流程 ─────────────────────────
@@ -135,22 +136,24 @@ def _dispatch(args: argparse.Namespace, *,
     settings = _settings_for(args, default_workspace=default_workspace)
     progress = build_progress(settings)
     _warn_if_workspace_moved(settings, default_workspace, progress)
-    crypto, storage, device = build_stacks(settings, progress)
+    cases = build_use_cases(settings, progress)
 
     # 清理临时区
-    purge_cache(settings.cache_dir, progress=progress)
+    cases.purge_save_cache()
 
     if args.command is None:
         from .interactive.wizard import run_wizard
-        return run_wizard(settings, crypto, storage, device, progress)
+        return run_wizard(settings, cases, progress)
 
-    run, req = _to_flow_request(args)
-    run(req, settings, crypto, storage, device, progress,
-        SilentPrompter(progress, serial=settings.serial))
+    run, req = _import_command(args, cases)
+    choices = DefaultChoices(progress, serial=settings.serial,
+                             allow_account_mismatch=getattr(args, 'allow_account_mismatch', False))
+    outcome = run(req, choices)
+    print_outcome(outcome, progress, show_keys=settings.show_keys, notes=cases.key_notes())
     return EXIT_OK
 
 
-def _to_flow_request(args: argparse.Namespace) -> tuple[FlowRunner, FlowRequest]:
+def _import_command(args: argparse.Namespace, cases: UseCases) -> tuple[ImportRoute, ImportRequest]:
     """把 argparse 的结果翻成「走哪条入口 + 入口参数」。
 
     ``auto`` 是命令行独有的便利：这里就按扩展名定死成 local 或 capture，
@@ -161,10 +164,8 @@ def _to_flow_request(args: argparse.Namespace) -> tuple[FlowRunner, FlowRequest]
         or getattr(args, 'path', None)
     source = Path(path) if path else None
     kind = args.command
-    if kind != 'local' and source is not None and source.suffix.lower() != DB_SUFFIX:
-        kind = 'capture'
-    elif kind != 'capture':
-        kind = 'local'
+    if kind == 'auto':
+        kind = 'local' if source and source.suffix.lower() == DB_SUFFIX else 'capture'
     if kind == 'local' and db:
         # auto 拿到 .db 时它就是存档本身，再给 --db 只会让两份路径打架
         raise AppError(
@@ -174,7 +175,8 @@ def _to_flow_request(args: argparse.Namespace) -> tuple[FlowRunner, FlowRequest]
         )
     # local 不给路径就等于"从模拟器读档"，不必再要求 --from-device
     allow = getattr(args, 'from_device', False) or kind == 'local'
-    req = FlowRequest(
+    req = replace(
+        cases.defaults,
         source=source,
         database=Path(db) if db else None,
         server=getattr(args, 'server', None),
@@ -186,7 +188,7 @@ def _to_flow_request(args: argparse.Namespace) -> tuple[FlowRunner, FlowRequest]
         name=getattr(args, 'name', None),
         dry_run=getattr(args, 'dry_run', False),
     )
-    return (run_local if kind == 'local' else run_capture), req
+    return (cases.local if kind == 'local' else cases.capture), req
 
 
 def _warn_if_workspace_moved(settings: Settings, default_workspace: Path | None,
