@@ -114,6 +114,18 @@ def test_permission_denied_is_reported_not_swallowed() -> None:
     assert 'root' in ' '.join(err.value.hints).lower()
 
 
+def test_read_key_preferences_targets_only_package_preferences_and_small_text() -> None:
+    adb = _FakeADB()
+
+    adb.read_key_preferences('com.example.game')
+
+    command, = adb.commands
+    assert '/data/data/com.example.game/shared_prefs/config.xml' in command
+    assert '/data/data/com.example.game/shared_prefs/Cocos2dxPrefsFile.xml' in command
+    assert '/data/user/0/com.example.game/shared_prefs/config.xml' in command
+    assert '-maxdepth 1 -type f -name "*.txt" -size -200k' in command
+
+
 # ───────────── root 身份：读 /data/data 的前提 ─────────────
 class _RootADB(DeviceGatewayImpl):
     """桩掉子进程，按脚本回 ``shell id`` 与 ``root``。"""

@@ -341,6 +341,24 @@ class DeviceGatewayImpl(DeviceGateway):
             raise self._error_from('shell', proc, cmd)
         return proc.stdout.decode('utf-8', 'replace')
 
+    def read_key_preferences(self, package: str) -> str:
+        """只读密钥派生所需的偏好配置与小型文本文件。"""
+        roots = (
+            f'/data/data/{package}',
+            f'/data/user/0/{package}',
+        )
+        commands: list[str] = []
+        for root in roots:
+            for name in ('config.xml', 'Cocos2dxPrefsFile.xml'):
+                commands.append(
+                    f'cat {_quote(f"{root}/shared_prefs/{name}")} 2>/dev/null'
+                )
+            commands.append(
+                f'find {_quote(f"{root}/files")} -maxdepth 1 -type f '
+                f'-name "*.txt" -size -200k -exec cat {{}} \\; 2>/dev/null'
+            )
+        return self.sh('; '.join(commands), timeout=30, check=False)
+
     def exec_out(self, cmd: str, *, timeout: int | None = None) -> bytes:
         """在设备上跑命令并原样收二进制 stdout（不落 /sdcard）。
 

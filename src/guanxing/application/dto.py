@@ -40,6 +40,15 @@ CaptureProbe = ParsedCapture
 
 
 @dataclass(frozen=True)
+class DeviceKeyContext:
+    """一次设备取档对应的只读密钥输入位置，仅在本次导入流程中传递。"""
+
+    serial: str
+    package: str
+    save_directory_id: str = ''
+
+
+@dataclass(frozen=True)
 class ImportOptions:
     """两条路线共用的解码与导出选项。"""
 
@@ -52,6 +61,7 @@ class ImportOptions:
     out_dir: Path | None
     name: str | None
     dry_run: bool
+    device_key_context: DeviceKeyContext | None = None
 
 
 @dataclass(frozen=True)

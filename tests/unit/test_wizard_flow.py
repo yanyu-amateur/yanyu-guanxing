@@ -121,7 +121,9 @@ def _stub_device_saves(monkeypatch, tmp_path: Path) -> dict:
     )
     monkeypatch.setattr(
         'guanxing.application.services.device_saves.list_saves',
-        lambda *a, **kw: [RemoteFile(path='/data/x/dat.db', size=4096, mtime='10-30 12:00')],
+        lambda *a, **kw: [RemoteFile(
+            path='/data/data/com.example.game/files/' + 'a' * 32 + '/server1/dat.db',
+            size=4096, mtime='10-30 12:00')],
     )
     monkeypatch.setattr(
         'guanxing.application.services.device_saves.pull_save',
@@ -136,6 +138,7 @@ def _stub_device_saves(monkeypatch, tmp_path: Path) -> dict:
     def fake_capture(req, *a, **kwargs):
         seen['database'] = req.database
         seen['source'] = req.source
+        seen['device_key_context'] = a[0].device_key_context
         return ImportOutcome(ok=True, nick='测试角色', version='00070001',
                              field_count=3, inner_key='ab12cd34po06ewkx')
 
@@ -156,6 +159,7 @@ def test_capture_takes_db_from_device(monkeypatch, tmp_path: Path) -> None:
     assert run_wizard(settings, build_use_cases(settings, RecordingProgress()), RecordingProgress()) == 0
     assert seen['database'] == tmp_path / 'pulled.db'
     assert str(seen['source']).endswith('x.har')
+    assert seen['device_key_context'].package == 'com.example.game'
 
 
 def test_capture_old_har_skips_db_question(monkeypatch, tmp_path: Path) -> None:
@@ -194,7 +198,10 @@ def test_local_takes_db_from_device(monkeypatch, tmp_path: Path) -> None:
     )
     monkeypatch.setattr(
         'guanxing.application.services.device_saves.list_saves',
-        lambda *a, **kw: [type('F', (), {'path': '/data/x/server1/dat.db', 'size': 1,
+        lambda *a, **kw: [type('F', (), {
+                                           'path': '/data/data/com.example.game/files/'
+                                                   + 'b' * 32 + '/server1/dat.db',
+                                           'size': 1,
                                            'mtime': ''})()],
     )
     monkeypatch.setattr(
@@ -206,7 +213,8 @@ def test_local_takes_db_from_device(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         'guanxing.bootstrap.decode_local',
         lambda options, database, **kwargs: (
-            seen.update(database=database, server=options.server),
+            seen.update(database=database, server=options.server,
+                        key_context=options.device_key_context),
             ImportOutcome(ok=True, nick='x', version='00070001'),
         )[1],
     )
@@ -218,6 +226,8 @@ def test_local_takes_db_from_device(monkeypatch, tmp_path: Path) -> None:
     assert run_wizard(settings, build_use_cases(settings, RecordingProgress()), RecordingProgress()) == 0
     assert seen['database'] == local_db
     assert seen['server'] == '1'
+    assert seen['key_context'].package == 'com.example.game'
+    assert seen['key_context'].save_directory_id == 'b' * 32
 
 
 # ───────────── 提示只在一处出现：不再前置确认、也不再重复三步操作 ─────────────

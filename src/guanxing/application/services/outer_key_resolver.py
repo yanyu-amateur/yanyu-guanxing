@@ -1,12 +1,13 @@
-"""外层密钥解析优先级：显式传入 → 按 save_id 记过的 → 按账号记过的 → 内存爆破。
+"""外层密钥解析优先级：显式传入 → 本地缓存 → 设备确定性推导 → 内存爆破。
 
 每拿到一把都先用内层 zlib 验一遍再采信，全不行抛 OuterKeyUnavailable（附已试来源）。
 内存爆破是注入进来的 callable：没接设备时传 None，离线解档就不必拉起 adb。
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
+from guanxing.application.dto import DeviceKeyContext
 from guanxing.domain.errors import (
     REASON_NEEDS_MEMORY,
     InnerKeyMissing,
@@ -33,12 +34,14 @@ class OuterKeyResolver:
         decoder: SaveDecoder,
         progress: ProgressSink,
         memory: Callable[[str], str] | None = None,
+        device_keys: Callable[[DeviceKeyContext, str], Sequence[str]] | None = None,
     ) -> None:
         self.keystore = keystore
         self.decoder = decoder
         self.progress = progress
         # ``memory(content) -> 可用外层密钥``；没接设备时传 None
         self.memory = memory
+        self.device_keys = device_keys
 
     def resolve(
         self,
@@ -49,6 +52,7 @@ class OuterKeyResolver:
         save_id: str | None = None,
         explicit: str | None = None,
         mem_mode: MemMode = MemMode.AUTO,
+        device_key_context: DeviceKeyContext | None = None,
     ) -> str:
         """返回已验证可用的外层密钥（能解出内层即算通过），格式认不出来时立刻报错。
 
@@ -59,6 +63,7 @@ class OuterKeyResolver:
             save_id: 存档主键，比账号更稳的缓存键。
             explicit: 用户显式指定的外层密钥。它是用户指令，不受 ``mem_mode`` 影响。
             mem_mode: 是否允许扫内存；``force`` 只跳过表里记的值，不跳过 ``explicit``。
+            device_key_context: 向导本次取档的设备上下文；离线导入时为空。
         Returns:
             已验证的外层密钥；初版存档没有外层加密，返回空串。
         Raises:
@@ -94,6 +99,25 @@ class OuterKeyResolver:
                     if is_new and self.progress:
                         self.progress.step('外层密钥', '已记入 keys.local.json')
                     return key
+
+        if device_key_context is not None and self.device_keys is not None:
+            self.progress.step('外层密钥', '根据所选设备的只读偏好尝试推导')
+            derived = list(self.device_keys(device_key_context, save_id or ''))
+            tried += len(derived)
+            for key in derived:
+                if not self._try(content, key, runtime):
+                    continue
+                is_new = self.keystore.remember_outer(account, key, save_id)
+                for half in (key[:8], key[8:]):
+                    self.keystore.remember_outer_half(runtime, half)
+                self.progress.step('外层密钥', '设备信息推导成功，已验证并记入本地密钥')
+                if is_new:
+                    self.progress.hint('下次导入这份存档时会直接使用已验证的密钥')
+                return key
+            self.progress.step(
+                '外层密钥',
+                '设备偏好没有可用候选，或候选无法解开这份存档；继续原有密钥处理',
+            )
 
         if not mode.may_scan:
             raise OuterKeyUnavailable(

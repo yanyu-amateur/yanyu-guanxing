@@ -22,6 +22,7 @@ from guanxing.application.features.web.open_snapshot import open_snapshot
 from guanxing.application.features.web.publish import PublishWeb
 from guanxing.application.packs import CryptoStack, DeviceStack, StorageStack
 from guanxing.application.ports.interaction import Prompter
+from guanxing.application.services.device_outer_key import DeviceOuterKeySource
 from guanxing.application.services.device_saves import Picked, fetch_save, purge_cache
 from guanxing.application.services.memory_hunter import MemoryKeyHunter
 from guanxing.application.services.outer_key_resolver import OuterKeyResolver
@@ -149,7 +150,13 @@ def build_stacks(
         chunk_mb=settings.mem.chunk_mb,
         limit_mb=settings.mem.limit_mb,
     )
-    outer_keys = OuterKeyResolver(keystore, decoder, progress, memory=hunter.outer_key)
+    outer_keys = OuterKeyResolver(
+        keystore,
+        decoder,
+        progress,
+        memory=hunter.outer_key,
+        device_keys=DeviceOuterKeySource(_open_device),
+    )
 
     crypto = CryptoStack(
         keystore=keystore,

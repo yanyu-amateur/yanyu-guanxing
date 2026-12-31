@@ -116,6 +116,7 @@ def decode_save(content: str, req: ImportOptions, out: ImportOutcome, crypto: Cr
         save_id=out.save_id or None,
         explicit=req.outer_key,
         mem_mode=req.mem_mode,
+        device_key_context=req.device_key_context,
     )
     decoded = decode_with_hunt(
         crypto,

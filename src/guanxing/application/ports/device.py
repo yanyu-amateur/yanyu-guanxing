@@ -54,6 +54,10 @@ class DeviceGateway(Protocol):
         """执行 shell 命令，返回 stdout（失败抛 ADBError）。"""
         ...
 
+    def read_key_preferences(self, package: str) -> str:
+        """只读指定游戏包的偏好配置及小型文本文件。"""
+        ...
+
     def pid_of(self, package: str) -> str | None:
         """游戏进程id；没在运行返回 None。"""
         ...

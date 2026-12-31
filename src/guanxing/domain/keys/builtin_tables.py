@@ -24,6 +24,7 @@ BUILTIN_VERSION_PSW: dict[str, str] = {
     '00073460': 'u52kw6lb',
     '00073570': 'xi9iz9h4',
     '00073670': 'omr2iyuo',
+    "00073820": "omr2iyuo",
     # '00073645': '15fgt27w',
     # '00073659': 'dasf34df',
     # '00073661': 'wmjhuy6d',

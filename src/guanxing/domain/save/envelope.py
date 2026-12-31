@@ -4,6 +4,8 @@
 只做一层的动作，格式识别与分派在 save_decoder，别在这里再写一套 detect_format。
 """
 
+import base64
+import binascii
 import json
 from collections.abc import Sequence
 
@@ -79,11 +81,15 @@ class SaveEnvelope:
         """新版: 用外层密钥解出 X（= 初版 content）。返回 base64 文本 str。"""
         marker, cipher = parse_new(content)
         plain = self.xxtea.decrypt(cipher, outer_key)
+        shown = (outer_key.decode('latin-1', 'ignore')
+                 if isinstance(outer_key, bytes) else outer_key)
         if plain is None:
-            shown = (outer_key.decode('latin-1', 'ignore')
-                     if isinstance(outer_key, bytes) else outer_key)
             raise OuterKeyRejected(marker, shown)
-        return plain.decode('ascii')
+        try:
+            envelope = _open_outer_envelope(plain)
+        except ValueError as exc:
+            raise OuterKeyRejected(marker, shown) from exc
+        return Codec.b64e(envelope)
 
     # ─────────────────────── 内层（核心） ───────────────────────
     def try_inner(self, body: bytes, candidates: Sequence[str | bytes]
@@ -140,6 +146,22 @@ class SaveEnvelope:
         x = self.build_old(data, version, inner_key, level)
         cipher = self.xxtea.encrypt_raw(x.encode('ascii'), outer_key)
         return marker + Codec.b64e(cipher)
+
+
+def _open_outer_envelope(stage1: bytes) -> bytes:
+    """严格解开外层明文里的 base64 信封并移除游戏的最多 4 字节尾部填充。"""
+    for drop in range(5):
+        chunk = stage1[:len(stage1) - drop] if drop else stage1
+        if len(chunk) % 4 == 1:
+            continue
+        padded = chunk + b'=' * ((4 - len(chunk) % 4) % 4)
+        try:
+            envelope = base64.b64decode(padded, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        if len(envelope) > 8 and len(envelope) % 4 == 0 and envelope[:8].isdigit():
+            return envelope
+    raise ValueError('外层解出的内容不是有效信封')
 
 
 __all__ = ['SaveEnvelope']

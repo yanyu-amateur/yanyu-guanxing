@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
+from guanxing.application.dto import DeviceKeyContext
 from guanxing.domain.channels import DEFAULT_PACKAGE, label_of
 from guanxing.domain.save import naming
 from guanxing.shared.errors import AppError
@@ -100,7 +102,7 @@ def package_of(path: str) -> str:
         包名；路径里没有 files/ 时返回空串。缓存文件名以路径为准，因为自动探测到的
         包名未必是 --package 给的那个。
     """
-    parts = Path(path or '').parts
+    parts = PurePosixPath(path or '').parts
     if 'files' not in parts:
         return ''
     idx = parts.index('files')
@@ -180,6 +182,28 @@ class Picked:
         """区服号（从远端路径 ``…/serverNN/dat.db`` 推）。"""
         return naming.server_of(self.remote.path)
 
+    @property
+    def key_context(self) -> DeviceKeyContext | None:
+        """所选设备存档对应的包名和账号目录哈希。"""
+        package = package_of(self.remote.path)
+        if not package:
+            return None
+        parts = PurePosixPath(self.remote.path).parts
+        directory_id = ''
+        try:
+            files_index = parts.index('files')
+        except ValueError:
+            pass
+        else:
+            if files_index + 1 < len(parts):
+                candidate = parts[files_index + 1]
+                if re.fullmatch(r'[0-9a-fA-F]{32}', candidate):
+                    directory_id = candidate
+        return DeviceKeyContext(
+            serial=self.serial,
+            package=package,
+            save_directory_id=directory_id,
+        )
 
 DeviceChooser = Callable[[Sequence[DeviceInfo]], "DeviceInfo | None"]
 SaveChooser = Callable[[Sequence[RemoteFile]], "RemoteFile | None"]

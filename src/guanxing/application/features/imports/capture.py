@@ -52,7 +52,11 @@ class ImportCapture:
             with self.device_source(choices) as picked:
                 return self.decode(
                     replace(inputs, database=picked.local),
-                    replace(options, server=picked.server or options.server),
+                    replace(
+                        options,
+                        server=picked.server or options.server,
+                        device_key_context=picked.key_context,
+                    ),
                     choices,
                 )
         return self.decode(inputs, options, choices)

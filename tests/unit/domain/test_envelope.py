@@ -51,6 +51,23 @@ def test_new_roundtrip(env: SaveEnvelope, decoder: SaveDecoder) -> None:
     assert decoded.outer_key == OUTER
 
 
+def test_new_roundtrip_trims_game_envelope_padding(
+        env: SaveEnvelope, decoder: SaveDecoder) -> None:
+    """外层解密多出游戏填充时，严格修剪后仍能验证版本与内层密文。"""
+    from guanxing.domain.crypto.codec import Codec
+
+    old_content = env.build_old(DATA, VERSION, INNER, 1)
+    padded_plain = old_content.encode('ascii') + b'\x00\x00\x17\x00'
+    cipher = env.xxtea.encrypt_raw(padded_plain, OUTER)
+    content = 'dnkemiea' + Codec.b64e(cipher)
+
+    decoded = decoder.decode_content(content, runtime='android', outer_key=OUTER)
+
+    assert decoded.data == DATA
+    assert decoded.version == VERSION
+    assert decoded.inner_key == INNER
+
+
 def test_new_rejects_wrong_outer_key(env: SaveEnvelope, decoder: SaveDecoder) -> None:
     content = env.build_new(DATA, VERSION, INNER, OUTER)
     with pytest.raises(OuterKeyRejected):

@@ -43,7 +43,12 @@ class ImportLocal:
             return import_database(None, options)
         with self.device_source(choices) as picked:
             return import_database(
-                picked.local, replace(options, server=options.server or picked.server),
+                picked.local,
+                replace(
+                    options,
+                    server=options.server or picked.server,
+                    device_key_context=picked.key_context,
+                ),
             )
 
 

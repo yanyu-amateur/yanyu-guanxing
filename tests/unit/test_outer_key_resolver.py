@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from guanxing.application.dto import ImportOutcome, ImportRequest
+from guanxing.application.dto import DeviceKeyContext, ImportOutcome, ImportRequest
 from guanxing.application.services.outer_key_resolver import OuterKeyResolver
 from guanxing.application.services.save_decoder import SaveDecoder
 from guanxing.domain.crypto.xxtea import XXTEACrypto
@@ -99,6 +99,44 @@ def test_force_still_tries_explicit_key(resolver_parts) -> None:
 
     assert resolver.resolve(content, explicit=OUTER, mem_mode=MemMode.FORCE) == OUTER
     assert scanned == []                     # 显式钥匙已经解开了，不必去扫内存
+
+
+def test_device_derived_key_is_verified_before_memory_fallback(resolver_parts) -> None:
+    keystore, decoder, content = resolver_parts
+    context = DeviceKeyContext(
+        serial='emulator-5554',
+        package='com.example.game',
+        save_directory_id='a' * 32,
+    )
+    resolver = OuterKeyResolver(
+        keystore,
+        decoder,
+        RecordingProgress(),
+        memory=lambda _content: pytest.fail('有效的设备派生钥匙不应触发内存扫描'),
+        device_keys=lambda actual, save_id: (
+            [OUTER] if actual == context and save_id == '' else []
+        ),
+    )
+
+    assert resolver.resolve(content, device_key_context=context) == OUTER
+
+
+def test_rejected_device_derived_key_keeps_existing_scan_prompt(resolver_parts) -> None:
+    keystore, decoder, content = resolver_parts
+    resolver = OuterKeyResolver(
+        keystore,
+        decoder,
+        RecordingProgress(),
+        memory=lambda _content: pytest.fail('AUTO 模式不应直接调用内存扫描'),
+        device_keys=lambda _context, _save_id: ['f' * 16],
+    )
+
+    with pytest.raises(OuterKeyUnavailable) as err:
+        resolver.resolve(
+            content,
+            device_key_context=DeviceKeyContext('emulator-5554', 'com.example.game'),
+        )
+    assert err.value.tag == REASON_NEEDS_MEMORY
 
 
 def test_off_still_tries_explicit_key(resolver_parts) -> None:
