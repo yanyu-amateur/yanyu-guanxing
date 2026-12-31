@@ -69,7 +69,7 @@ python run.py
 6. 请勿用本项目改动存档内容，本工具仅供免费学习交流，倒狗biss。
 7. 当前已重构项目，更换 `keys.json` 和 `keys.local.json` 格式；可以将新版工具下载后，将旧版文件复制进来，会自动更新。
 8. 如果需要将工具打包分享，请自行去除 `output/` 、`web/local-save.js` 、`keys.local.json`、`keys.json.*.bak` 等文件，避免个人信息泄露。
-9. 如果需将个人存档 `dat.json` 进行分享或导入其他工具，可自行修改其中  `"UserID"`、 `"EncryptID"` 等敏感字段字段的值，例如算不尽依赖 `"EncryptID"` 识别存档角色 ID 并进行身份绑定。
+9. 如果需将个人存档 `dat.json` 进行分享或导入其他工具，可自行修改其中  `"UserID"`、 `"EncryptID"` 等敏感字段的值，例如算不尽依赖 `"EncryptID"` 识别存档角色 ID 并进行身份绑定。
 10. 在 `assets/` 文件夹中放入了未绑定账号版本的shute工具存档，[烟雨江湖shute（第六版）_未加密.zjs](assets/烟雨江湖shute%28第六版%29_未加密.zjs)，可直接导入自动精灵中使用。
 11. 支持命令行子命令和参数，运行 `python run.py -h` 查看用法（`capture` / `local` / `auto` / `--adb` /...）
 
